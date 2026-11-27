@@ -185,34 +185,60 @@ def plan_categories_from_work(work: dict) -> tuple[str, ...]:
     return (str(name),) if name else ()
 
 
+def _resolve_openalex_institution_ids(
+    names: tuple[str, ...],
+    affiliation_type: str = "",
+) -> tuple[str, ...]:
+    """Resolve organization names into canonical OpenAlex institution IDs."""
+    ids: list[str] = []
+    for name in names:
+        q = pyalex.Institutions().search(name)
+        if affiliation_type:
+            q = q.filter(type=affiliation_type)
+        hits = q.sort(works_count="desc").get(per_page=2)
+        for inst in hits:
+            inst_id = str(inst.get("id") or "").rstrip("/").split("/")[-1]
+            if inst_id:
+                ids.append(inst_id)
+    return tuple(dict.fromkeys(ids))
+
+
 def collect_openalex_papers(
     plan: SearchQueryPlan,
     max_results: int = 10,
     openalex_email: str | None = None,
 ) -> tuple[RawPaper, ...]:
-    """Query OpenAlex Works filtered by author affiliation country/type/name."""
+    """Query OpenAlex Works filtered by author affiliation country/type/names (OA preferred)."""
     if openalex_email:
         pyalex.config.email = openalex_email
 
     search_terms = " ".join(plan.keywords[:4]) or plan.intent_summary_en
     inst_filter: dict[str, str] = {}
-    if plan.affiliation_country_code:
-        inst_filter["country_code"] = plan.affiliation_country_code
-    if plan.affiliation_type:
-        inst_filter["type"] = plan.affiliation_type
 
-    query = pyalex.Works().search(search_terms)
-    if inst_filter:
-        query = query.filter(authorships={"institutions": inst_filter})
-
-    if plan.affiliation_name:
-        # Search institution IDs by name if a specific organization is requested
-        insts = pyalex.Institutions().search(plan.affiliation_name).get(per_page=3)
-        inst_ids = [i["id"].split("/")[-1] for i in insts if i.get("id")]
+    if plan.affiliation_names:
+        inst_ids = _resolve_openalex_institution_ids(
+            plan.affiliation_names, plan.affiliation_type
+        )
         if inst_ids:
-            query = query.filter(authorships={"institutions": {"id": "|".join(inst_ids)}})
+            inst_filter["id"] = "|".join(inst_ids)
 
-    works = query.sort(publication_date="desc").get(per_page=min(max_results, 25))
+    if not inst_filter:
+        if plan.affiliation_country_code:
+            inst_filter["country_code"] = plan.affiliation_country_code
+        if plan.affiliation_type:
+            inst_filter["type"] = plan.affiliation_type
+
+    def _run_query(oa_only: bool) -> list[dict]:
+        q = pyalex.Works().search(search_terms)
+        if inst_filter:
+            q = q.filter(authorships={"institutions": inst_filter})
+        if oa_only:
+            q = q.filter(open_access={"is_oa": True})
+        return q.sort(publication_date="desc").get(per_page=min(max_results, 25))
+
+    works = _run_query(oa_only=True)
+    if not works:
+        works = _run_query(oa_only=False)
     return tuple(_openalex_work_to_raw_paper(w) for w in works)
 
 

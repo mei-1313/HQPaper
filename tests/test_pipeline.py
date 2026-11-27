@@ -811,3 +811,34 @@ async def test_filter_accessible_pdf_papers_excludes_blocked() -> None:
     mock_client.__enter__.return_value.head.return_value = resp_200
     with patch("src.collector.httpx.Client", return_value=mock_client):
         assert check_pdf_accessible_sync("https://arxiv.org/pdf/2611.17638") is True
+
+
+def test_affiliation_names_group_expansion() -> None:
+    from src.collector import _resolve_openalex_institution_ids
+
+    mock_response = MagicMock()
+    mock_response.text = (
+        '{"intent_summary_en": "Physical AI papers by GAFAM", '
+        '"keywords": ["physical AI", "robotics"], '
+        '"constraint_keywords": [], '
+        '"affiliation_constraint": "GAFAM", '
+        '"affiliation_country_code": "", '
+        '"affiliation_type": "company", '
+        '"affiliation_names": ["Google", "Apple", "Meta", "Amazon", "Microsoft"], '
+        '"categories": ["cs.AI", "cs.RO"]}'
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = mock_response
+
+    with patch("src.query_builder.genai.Client", return_value=mock_client):
+        plan = build_query_plan("GAFAMの、フィジカルAIに関連する論文", ("cs.AI",), "dummy-key")
+
+    assert plan.affiliation_names == ("Google", "Apple", "Meta", "Amazon", "Microsoft")
+
+    mock_inst_query = MagicMock()
+    mock_inst_query.filter.return_value = mock_inst_query
+    mock_inst_query.sort.return_value.get.return_value = [{"id": "https://openalex.org/I123"}]
+    with patch("src.collector.pyalex.Institutions") as inst_cls:
+        inst_cls.return_value.search.return_value = mock_inst_query
+        ids = _resolve_openalex_institution_ids(("Google",), "company")
+        assert ids == ("I123",)

@@ -41,9 +41,12 @@ class _GeminiKeywordPayload(FrozenModel):
         default="",
         description="Optional OpenAlex institution type ('company', 'education', 'facility', 'government', or '').",
     )
-    affiliation_name: str = Field(
-        default="",
-        description="Optional specific company/university name if named (e.g., 'Google', 'Toyota'). Leave empty if none.",
+    affiliation_names: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Optional list of specific company/university names. If a group or shorthand is given "
+            "(e.g., 'GAFAM', 'Big Tech', 'Old Imperial Universities'), expand it into its member organizations."
+        ),
     )
     categories: tuple[str, ...] = Field(
         default=("cs.AI",),
@@ -107,11 +110,12 @@ def build_query_plan(
         "3. TOPIC CONSTRAINTS (`constraint_keywords`): If the research subject itself is about a specific market or domain "
         "(e.g., 日本株式市場での研究 -> 'Japan', 'Japanese stock market', 'Nikkei', 'TOPIX'), put those in `constraint_keywords`.\n"
         "4. AUTHOR/ORGANIZATION CONSTRAINTS: If the user asks for papers PUBLISHED BY a specific type of company, "
-        "country's organizations, or institution (e.g., 日本企業の論文, 日本の大学の論文, Googleの論文), do NOT put 'Japan' or company names in `constraint_keywords`. "
-        "Instead, fill `affiliation_constraint` (e.g., 'Japanese company') AND set:\n"
-        "   - `affiliation_country_code`: 2-letter ISO code if a country is specified (e.g., 'JP' for Japan, 'US' for US), else ''.\n"
+        "group, country's organizations, or institution (e.g., 日本企業の論文, GAFAMの論文, 旧帝大の論文, Googleの論文), "
+        "do NOT put 'Japan' or company names in `constraint_keywords`. Instead, fill `affiliation_constraint` AND set:\n"
+        "   - `affiliation_country_code`: 2-letter ISO code ONLY if a single country is specified (e.g., 'JP' for 日本企業), else '' (leave empty for global groups like GAFAM).\n"
         "   - `affiliation_type`: 'company' for corporations/firms, 'education' for universities, else ''.\n"
-        "   - `affiliation_name`: specific organization name if explicitly named (e.g., 'Toyota', 'Google'), else ''."
+        "   - `affiliation_names`: list of specific organization names if named or implied as a group "
+        "(e.g., GAFAM -> ['Google', 'Apple', 'Meta', 'Amazon', 'Microsoft']; '日本の大手自動車メーカー' -> ['Toyota', 'Honda', 'Nissan', 'Mazda']), else []."
     )
     response = client.models.generate_content(
         model=model_name,
@@ -127,6 +131,7 @@ def build_query_plan(
     arxiv_query = build_arxiv_query_string(
         selected_categories, payload.keywords, payload.constraint_keywords
     )
+    cleaned_names = tuple(dict.fromkeys(n.strip() for n in payload.affiliation_names if n.strip()))
     return SearchQueryPlan(
         original_query_ja=query_ja,
         intent_summary_en=payload.intent_summary_en,
@@ -135,7 +140,7 @@ def build_query_plan(
         affiliation_constraint=payload.affiliation_constraint.strip(),
         affiliation_country_code=payload.affiliation_country_code.strip().upper(),
         affiliation_type=payload.affiliation_type.strip().lower(),
-        affiliation_name=payload.affiliation_name.strip(),
+        affiliation_names=cleaned_names,
         categories=selected_categories,
         arxiv_query=arxiv_query,
     )

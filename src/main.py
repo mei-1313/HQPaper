@@ -81,7 +81,7 @@ async def run_pipeline(
     has_affiliation_filter = bool(
         plan.affiliation_country_code
         or plan.affiliation_type
-        or plan.affiliation_name
+        or plan.affiliation_names
         or plan.affiliation_constraint
     )
     if has_affiliation_filter:

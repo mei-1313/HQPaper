@@ -84,9 +84,9 @@ class SearchQueryPlan(FrozenModel):
         default="",
         description="Optional OpenAlex institution type (e.g., 'company', 'education').",
     )
-    affiliation_name: str = Field(
-        default="",
-        description="Optional specific organization/company name (e.g., 'Toyota', 'Google').",
+    affiliation_names: tuple[str, ...] = Field(
+        default=(),
+        description="Optional list of specific organization/company names (e.g., ('Google', 'Apple', 'Meta')).",
     )
     categories: tuple[str, ...] = Field(
         default=("cs.AI",),
