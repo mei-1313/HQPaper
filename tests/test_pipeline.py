@@ -524,3 +524,19 @@ async def test_run_pipeline_excludes_low_relevance_papers(tmp_path: Path) -> Non
         )
 
     assert [r.filtered_paper.paper.arxiv_id for r in results] == ["2611.00001"]
+
+
+def test_ask_directory_with_create_uses_zenity_on_linux(tmp_path: Path) -> None:
+    from src.gui import ask_directory_with_create
+
+    mock_proc = MagicMock(returncode=0, stdout=f"{tmp_path}\n")
+    with (
+        patch("src.gui.platform.system", return_value="Linux"),
+        patch("src.gui.shutil.which", return_value="/usr/bin/zenity"),
+        patch("src.gui.subprocess.run", return_value=mock_proc) as run_mock,
+    ):
+        chosen = ask_directory_with_create("保存先を選択", str(tmp_path))
+        assert chosen == str(tmp_path)
+        args = run_mock.call_args[0][0]
+        assert args[0] == "zenity"
+        assert "--directory" in args

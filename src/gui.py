@@ -177,6 +177,17 @@ def open_folder_in_explorer(folder: Path) -> None:
         subprocess.Popen(["xdg-open", str(folder)])
 
 
+def ask_directory_with_create(title: str, initialdir: str | None = None) -> str:
+    """Open a directory picker that supports creating new folders (zenity on Linux)."""
+    if platform.system() == "Linux" and shutil.which("zenity"):
+        cmd = ["zenity", "--file-selection", "--directory", f"--title={title}"]
+        if initialdir and Path(initialdir).exists():
+            cmd.append(f"--filename={initialdir.rstrip('/')}/")
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return res.stdout.strip() if res.returncode == 0 else ""
+    return filedialog.askdirectory(title=title, initialdir=initialdir)
+
+
 def download_paper_pdf(
     item: EvaluatedPaper,
     dest_dir: Path,
@@ -526,7 +537,7 @@ class HQPaperApp:
 
     def select_export_dir(self) -> None:
         initial = self._export_dir if self._export_dir and Path(self._export_dir).exists() else None
-        chosen = filedialog.askdirectory(
+        chosen = ask_directory_with_create(
             title="論文 PDF の保存先フォルダを選択",
             initialdir=initial,
         )
@@ -549,7 +560,7 @@ class HQPaperApp:
     def _resolve_export_dir(self, dialog_title: str) -> Path | None:
         if self._export_dir:
             return Path(self._export_dir)
-        chosen = filedialog.askdirectory(title=dialog_title)
+        chosen = ask_directory_with_create(title=dialog_title)
         if not chosen:
             return None
         self._export_dir = chosen
