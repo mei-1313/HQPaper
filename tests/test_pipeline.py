@@ -355,3 +355,27 @@ def test_extract_introduction_text() -> None:
 
     fallback = extract_introduction_text("No heading here.\nJust body text.", max_chars=15)
     assert fallback == "No heading here"
+
+
+def test_estimate_run_cost_and_time_updates() -> None:
+    import tkinter as tk
+    from src.gui import HQPaperApp, estimate_run_cost_and_time
+
+    cfg = AppConfig()
+    est_5 = estimate_run_cost_and_time(5, cfg)
+    est_1 = estimate_run_cost_and_time(1, cfg)
+    assert "最大5件" in est_5
+    assert "所要時間" in est_5
+    assert "Gemini API料金" in est_5
+    assert "最大1件" in est_1
+    assert est_5 != est_1
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = HQPaperApp(root)
+        assert "最大5件" in app.estimate_var.get()
+        app.max_results_var.set("10")
+        assert "最大10件" in app.estimate_var.get()
+    finally:
+        root.destroy()

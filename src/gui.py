@@ -31,6 +31,69 @@ COLOR_RED_HOVER = "#B71C1C"
 COLOR_WHITE = "#FFFFFF"
 
 DEFAULT_MAX_RESULTS = 5
+USD_TO_JPY = 150.0
+FLASH_LITE_INPUT_PRICE_PER_M = 0.30
+FLASH_LITE_OUTPUT_PRICE_PER_M = 2.50
+
+
+def estimate_run_cost_and_time(
+    max_results: int,
+    config: AppConfig,
+) -> str:
+    """Pure function estimating execution time and Gemini API cost for a given search count."""
+    n = max(1, min(max_results, 10))
+    interval = max(config.request_interval_seconds, 1.5)
+    mode = config.evaluation.review_mode
+    review_count = (
+        0 if mode == "abstract_only" else min(n, max(config.evaluation.max_pdf_reviews, 0))
+    )
+
+    # Time estimate in seconds (Stage 0-1 + Stage 2 + Stage 3)
+    min_sec = int(4 + n * (interval * 2 + 1.0) + n * (interval + 1.0))
+    max_sec = int(8 + n * (interval * 2 + 2.5) + n * (interval + 2.5))
+    if mode == "introduction_only":
+        min_sec += int(review_count * (interval * 2 + 3))
+        max_sec += int(review_count * (interval * 2 + 6))
+    elif mode == "full_pdf":
+        min_sec += int(review_count * (interval * 2 + 6))
+        max_sec += int(review_count * (interval * 2 + 12))
+
+    def _fmt_sec(sec: int) -> str:
+        if sec < 60:
+            return f"{sec}秒"
+        mins, rem = divmod(sec, 60)
+        return f"{mins}分{rem}秒" if rem else f"{mins}分"
+
+    # Token & cost estimate (Gemini 3.5 Flash-Lite Paid Tier)
+    in_min = 150 + n * 350
+    in_max = 200 + n * 500
+    out_min = 100 + n * 250
+    out_max = 150 + n * 350
+
+    if mode == "introduction_only":
+        in_min += review_count * 1500
+        in_max += review_count * 2500
+        out_min += review_count * 900
+        out_max += review_count * 1500
+    elif mode == "full_pdf":
+        in_min += review_count * 6000
+        in_max += review_count * 15000
+        out_min += review_count * 1200
+        out_max += review_count * 2000
+
+    usd_min = (
+        in_min * FLASH_LITE_INPUT_PRICE_PER_M + out_min * FLASH_LITE_OUTPUT_PRICE_PER_M
+    ) / 1_000_000
+    usd_max = (
+        in_max * FLASH_LITE_INPUT_PRICE_PER_M + out_max * FLASH_LITE_OUTPUT_PRICE_PER_M
+    ) / 1_000_000
+    jpy_min = max(1, round(usd_min * USD_TO_JPY))
+    jpy_max = max(1, round(usd_max * USD_TO_JPY))
+
+    return (
+        f"目安（最大{n}件 / {mode}）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
+        f"Gemini API料金 約${usd_min:.3f}〜${usd_max:.3f}（約{jpy_min}〜{jpy_max}円 / Paid Tier換算・Free Tierは無料）"
+    )
 
 
 def sanitize_filename(title: str, arxiv_id: str) -> str:
@@ -277,6 +340,19 @@ class HQPaperApp:
         )
         self.search_button.pack(side=tk.RIGHT)
 
+        self.estimate_var = tk.StringVar()
+        self.estimate_label = tk.Label(
+            controls,
+            textvariable=self.estimate_var,
+            font=("Sans", 8),
+            fg=COLOR_MUTED,
+            bg=COLOR_SURFACE,
+            anchor=tk.W,
+        )
+        self.estimate_label.pack(fill=tk.X, pady=(8, 0))
+        self.max_results_var.trace_add("write", lambda *_args: self._update_estimate_label())
+        self._update_estimate_label()
+
         # Status bar
         status_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24)
         status_frame.pack(fill=tk.X, pady=(0, 6))
@@ -372,6 +448,18 @@ class HQPaperApp:
                 self._result_queue.put(("error", str(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _update_estimate_label(self) -> None:
+        raw = self.max_results_var.get().strip()
+        try:
+            count = int(raw)
+        except ValueError:
+            self.estimate_var.set("目安: 検索数に 1〜10 の整数を入力してください。")
+            return
+        if count < 1 or count > 10:
+            self.estimate_var.set("目安: 検索数は 1〜10 の範囲で指定してください。")
+            return
+        self.estimate_var.set(estimate_run_cost_and_time(count, self.config))
 
     def _poll_queue(self) -> None:
         try:
