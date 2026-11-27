@@ -20,11 +20,11 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
     return AppConfig.model_validate(raw_data)
 
 
-def load_secrets(env_path: str | Path = ".env") -> EnvSecrets:
+def load_secrets(env_path: str | Path = ".env", override: bool = True) -> EnvSecrets:
     """Load API keys and credentials from .env and environment variables."""
     path = Path(env_path)
     if path.exists():
-        load_dotenv(dotenv_path=path, override=False)
+        load_dotenv(dotenv_path=path, override=override)
     else:
         load_dotenv(override=False)
 

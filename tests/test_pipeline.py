@@ -274,3 +274,40 @@ def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
         assert "テスト要約です。" in content
     finally:
         root.destroy()
+
+
+def test_env_merge_and_settings_dialog(tmp_path: Path) -> None:
+    import tkinter as tk
+    from src.config import load_secrets
+    from src.gui import HQPaperApp, merge_env_lines, save_env_secrets
+
+    existing = "# comment\nGEMINI_API_KEY=old\nOTHER_VAR=keep\n"
+    merged = merge_env_lines(
+        existing,
+        {"GEMINI_API_KEY": "new-key", "S2_API_KEY": "s2-key", "OPENALEX_EMAIL": "a@b.c"},
+    )
+    assert "# comment" in merged
+    assert "GEMINI_API_KEY=new-key" in merged
+    assert "OTHER_VAR=keep" in merged
+    assert "S2_API_KEY=s2-key" in merged
+    assert "OPENALEX_EMAIL=a@b.c" in merged
+
+    env_file = tmp_path / ".env"
+    save_env_secrets(
+        env_file,
+        {"GEMINI_API_KEY": "gui-secret", "S2_API_KEY": "", "OPENALEX_EMAIL": "me@example.com"},
+    )
+    loaded = load_secrets(env_file)
+    assert loaded.gemini_api_key == "gui-secret"
+    assert loaded.openalex_email == "me@example.com"
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = HQPaperApp(root, env_path=str(env_file))
+        assert app.settings_button.cget("text") == "APIキー設定"
+        win = app.open_settings_window()
+        assert win.title() == "APIキー設定 - HQPaper"
+        win.destroy()
+    finally:
+        root.destroy()

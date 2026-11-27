@@ -61,7 +61,7 @@ OPENALEX_EMAIL=
 .venv/bin/python -m src.gui
 ```
 
-白地に赤・黒を基調としたウィンドウが起動し、日本語の検索文入力・検索数指定（デフォルト `5`）・検索実行・結果表示・論文ごとのリンククリック／個別 PDF 保存・全論文の PDF 一括保存が行えます（GUI 実行時は `.md` レポートファイルは保存しません）。
+白地に赤・黒を基調としたウィンドウが起動し、日本語の検索文入力・検索数指定（デフォルト `5`）・画面上部の「APIキー設定」ボタンからの `.env` 設定・検索実行・結果表示・論文ごとのリンククリック／個別 PDF 保存・全論文の PDF 一括保存が行えます（GUI 実行時は `.md` レポートファイルは保存しません）。
 
 #### CLI で実行
 
@@ -160,7 +160,7 @@ OPENALEX_EMAIL=
 .venv/bin/python -m src.gui
 ```
 
-Launches a desktop window (white, red, and black theme) with a Japanese query input, result count selector (default `5`), search button, results viewer, clickable arXiv/PDF links, per-paper PDF save buttons, and a batch PDF download button (Markdown report files are not saved in GUI mode).
+Launches a desktop window (white, red, and black theme) with a Japanese query input, result count selector (default `5`), an "APIキー設定" modal dialog to configure `.env` keys, search button, results viewer, clickable arXiv/PDF links, per-paper PDF save buttons, and a batch PDF download button (Markdown report files are not saved in GUI mode).
 
 #### CLI
 

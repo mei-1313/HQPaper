@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import queue
 import re
 import shutil
@@ -37,6 +38,41 @@ def sanitize_filename(title: str, arxiv_id: str) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", title).strip("_")
     short_title = cleaned[:60] if cleaned else "paper"
     return f"{arxiv_id}_{short_title}.pdf"
+
+
+def merge_env_lines(existing_text: str, updates: dict[str, str]) -> str:
+    """Pure function updating .env key=value lines while preserving comments and other keys."""
+    remaining = dict(updates)
+    output_lines: list[str] = []
+
+    for line in existing_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            output_lines.append(line)
+            continue
+        key, _, _ = stripped.partition("=")
+        key = key.strip()
+        if key in remaining:
+            output_lines.append(f"{key}={remaining.pop(key)}")
+        else:
+            output_lines.append(line)
+
+    for key, val in remaining.items():
+        output_lines.append(f"{key}={val}")
+
+    return "\n".join(output_lines).rstrip() + "\n"
+
+
+def save_env_secrets(env_path: Path, updates: dict[str, str]) -> None:
+    """Write API keys to .env and synchronize current process environment."""
+    existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+    new_content = merge_env_lines(existing, updates)
+    env_path.write_text(new_content, encoding="utf-8")
+    for key, val in updates.items():
+        if val:
+            os.environ[key] = val
+        else:
+            os.environ.pop(key, None)
 
 
 def download_paper_pdf(
@@ -114,6 +150,23 @@ class HQPaperApp:
             fg=COLOR_MUTED,
             bg=COLOR_BG,
         ).pack(side=tk.LEFT, pady=(6, 0))
+
+        self.settings_button = tk.Button(
+            title_row,
+            text="APIキー設定",
+            command=self.open_settings_window,
+            font=("Sans", 10, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_WHITE,
+            activebackground=COLOR_SURFACE,
+            activeforeground=COLOR_BLACK,
+            relief=tk.SOLID,
+            bd=1,
+            padx=12,
+            pady=5,
+            cursor="hand2",
+        )
+        self.settings_button.pack(side=tk.RIGHT)
 
         # Red accent divider
         tk.Frame(self.root, bg=COLOR_RED, height=3).pack(fill=tk.X, padx=24)
@@ -525,6 +578,127 @@ class HQPaperApp:
                 self._result_queue.put(("error", str(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def open_settings_window(self) -> tk.Toplevel:
+        """Open a modal dialog window to configure API keys and save them to .env."""
+        secrets = load_secrets(self.env_path)
+        win = tk.Toplevel(self.root)
+        win.title("APIキー設定 - HQPaper")
+        win.geometry("520x340")
+        win.resizable(False, False)
+        win.configure(bg=COLOR_BG)
+        win.transient(self.root)
+        win.grab_set()
+
+        header = tk.Frame(win, bg=COLOR_BG, padx=20, pady=14)
+        header.pack(fill=tk.X)
+        tk.Label(
+            header,
+            text="APIキー設定 (.env)",
+            font=("Sans", 14, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_BG,
+        ).pack(anchor=tk.W)
+        tk.Frame(win, bg=COLOR_RED, height=2).pack(fill=tk.X, padx=20)
+
+        form = tk.Frame(win, bg=COLOR_BG, padx=20, pady=14)
+        form.pack(fill=tk.BOTH, expand=True)
+
+        gemini_var = tk.StringVar(value=secrets.gemini_api_key or "")
+        s2_var = tk.StringVar(value=secrets.s2_api_key or "")
+        openalex_var = tk.StringVar(value=secrets.openalex_email or "")
+        show_keys_var = tk.BooleanVar(value=False)
+
+        entries: list[tk.Entry] = []
+        fields = [
+            ("GEMINI_API_KEY (必須)", gemini_var, True),
+            ("S2_API_KEY (任意: Semantic Scholar)", s2_var, True),
+            ("OPENALEX_EMAIL (任意: OpenAlex)", openalex_var, False),
+        ]
+        for label_text, var, is_secret in fields:
+            tk.Label(
+                form,
+                text=label_text,
+                font=("Sans", 9, "bold"),
+                fg=COLOR_BLACK,
+                bg=COLOR_BG,
+            ).pack(anchor=tk.W, pady=(6, 2))
+            entry = tk.Entry(
+                form,
+                textvariable=var,
+                font=("Sans", 10),
+                fg=COLOR_BLACK,
+                bg=COLOR_WHITE,
+                insertbackground=COLOR_RED,
+                relief=tk.SOLID,
+                bd=1,
+                show="*" if is_secret else "",
+            )
+            entry.pack(fill=tk.X, ipady=4)
+            if is_secret:
+                entries.append(entry)
+
+        def toggle_mask() -> None:
+            mask = "" if show_keys_var.get() else "*"
+            for ent in entries:
+                ent.configure(show=mask)
+
+        tk.Checkbutton(
+            form,
+            text="APIキーを表示する",
+            variable=show_keys_var,
+            command=toggle_mask,
+            font=("Sans", 9),
+            fg=COLOR_MUTED,
+            bg=COLOR_BG,
+            activebackground=COLOR_BG,
+            selectcolor=COLOR_WHITE,
+        ).pack(anchor=tk.W, pady=(8, 0))
+
+        btn_row = tk.Frame(win, bg=COLOR_BG, padx=20, pady=14)
+        btn_row.pack(fill=tk.X)
+
+        def on_save() -> None:
+            updates = {
+                "GEMINI_API_KEY": gemini_var.get().strip(),
+                "S2_API_KEY": s2_var.get().strip(),
+                "OPENALEX_EMAIL": openalex_var.get().strip(),
+            }
+            save_env_secrets(Path(self.env_path), updates)
+            self.status_var.set("APIキーを .env に保存しました。")
+            win.destroy()
+
+        tk.Button(
+            btn_row,
+            text="キャンセル",
+            command=win.destroy,
+            font=("Sans", 10),
+            fg=COLOR_BLACK,
+            bg=COLOR_SURFACE,
+            activebackground=COLOR_BORDER,
+            relief=tk.SOLID,
+            bd=1,
+            padx=14,
+            pady=5,
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(8, 0))
+
+        tk.Button(
+            btn_row,
+            text="保存",
+            command=on_save,
+            font=("Sans", 10, "bold"),
+            fg=COLOR_WHITE,
+            bg=COLOR_RED,
+            activebackground=COLOR_RED_HOVER,
+            activeforeground=COLOR_WHITE,
+            relief=tk.FLAT,
+            padx=18,
+            pady=6,
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        return win
 
 
 def main() -> int:
