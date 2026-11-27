@@ -12,7 +12,7 @@ import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, scrolledtext
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import httpx
 
@@ -247,13 +247,13 @@ class HQPaperApp:
 
         tk.Label(
             controls,
-            text="検索したい論文の内容（日本語の文章で入力）",
+            text="検索したい論文の内容（日本語の文章で入力 / 例: フィジカルAIに関する論文）",
             font=("Sans", 10, "bold"),
             fg=COLOR_BLACK,
             bg=COLOR_SURFACE,
         ).pack(anchor=tk.W, pady=(0, 6))
 
-        self.query_var = tk.StringVar(value=self.config.default_query)
+        self.query_var = tk.StringVar(value="")
         self.query_entry = tk.Entry(
             controls,
             textvariable=self.query_var,
@@ -353,7 +353,7 @@ class HQPaperApp:
         self.max_results_var.trace_add("write", lambda *_args: self._update_estimate_label())
         self._update_estimate_label()
 
-        # Status bar
+        # Status bar & progress bar
         status_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24)
         status_frame.pack(fill=tk.X, pady=(0, 6))
 
@@ -367,6 +367,26 @@ class HQPaperApp:
             anchor=tk.W,
         )
         self.status_label.pack(fill=tk.X)
+
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(
+            "Red.Horizontal.TProgressbar",
+            troughcolor=COLOR_SURFACE,
+            background=COLOR_RED,
+            bordercolor=COLOR_BORDER,
+            lightcolor=COLOR_RED,
+            darkcolor=COLOR_RED,
+        )
+        self.progress_var = tk.IntVar(value=0)
+        self.progress_bar = ttk.Progressbar(
+            status_frame,
+            variable=self.progress_var,
+            maximum=100,
+            mode="determinate",
+            style="Red.Horizontal.TProgressbar",
+        )
+        self.progress_bar.pack(fill=tk.X, pady=(4, 0))
 
         # Results display area
         results_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24, pady=4)
@@ -424,13 +444,17 @@ class HQPaperApp:
         self._is_running = True
         self.search_button.configure(state=tk.DISABLED, text="検索中...")
         self.download_button.configure(state=tk.DISABLED)
-        self.status_var.set("実行中: Gemini で検索クエリを生成し、論文を収集・評価しています...")
+        self.progress_var.set(0)
+        self.status_var.set("実行中 (0%): 検索を開始しています...")
         self._set_plain_message("論文を収集・評価しています。完了までしばらくお待ちください...\n", "muted")
 
         config = load_config(self.config_path).model_copy(update={"max_results": max_results})
         self.config = config
         secrets = load_secrets(self.env_path)
         use_cache = not self.no_cache_var.get()
+
+        def on_progress(pct: int, msg: str) -> None:
+            self._result_queue.put(("progress", (pct, msg)))
 
         def worker() -> None:
             try:
@@ -441,6 +465,7 @@ class HQPaperApp:
                         secrets=secrets,
                         use_cache=use_cache,
                         save_report=False,
+                        progress_callback=on_progress,
                     )
                 )
                 self._result_queue.put(("search_success", evaluated))
@@ -466,8 +491,14 @@ class HQPaperApp:
             while True:
                 kind, payload = self._result_queue.get_nowait()
 
-                if kind == "search_success":
+                if kind == "progress":
+                    pct, msg = payload  # type: ignore[misc]
+                    self.progress_var.set(pct)
+                    self.status_var.set(f"実行中 ({pct}%): {msg}")
+
+                elif kind == "search_success":
                     self._is_running = False
+                    self.progress_var.set(100)
                     self.search_button.configure(state=tk.NORMAL, text="検索を実行")
                     evaluated: tuple[EvaluatedPaper, ...] = payload  # type: ignore[assignment]
                     self._evaluated_papers = evaluated
@@ -476,7 +507,7 @@ class HQPaperApp:
 
                     rec_count = sum(1 for e in evaluated if e.evaluation.is_recommended)
                     self.status_var.set(
-                        f"完了: {len(evaluated)}件を評価し、{rec_count}件を推奨しました。"
+                        f"完了 (100%): {len(evaluated)}件を評価し、{rec_count}件を推奨しました。"
                     )
                     self._render_results(evaluated)
 

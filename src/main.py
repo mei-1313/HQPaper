@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +25,7 @@ async def run_pipeline(
     secrets: EnvSecrets,
     use_cache: bool = True,
     save_report: bool = True,
+    progress_callback: Callable[[int, str], None] | None = None,
 ) -> tuple[Path | None, tuple[EvaluatedPaper, ...]]:
     """Execute the full 3-stage pipeline and return the report path and results."""
     if not secrets.gemini_api_key:
@@ -31,10 +33,15 @@ async def run_pipeline(
             "GEMINI_API_KEY が設定されていません。.env ファイルまたは環境変数に設定してください。"
         )
 
+    def _notify(pct: int, msg: str) -> None:
+        if progress_callback:
+            progress_callback(pct, msg)
+
     init_db(config.paths.db_path)
     seen_ids = fetch_seen_ids(config.paths.db_path) if use_cache else frozenset()
 
     # Stage 0: Translate Japanese prompt to structured arXiv query
+    _notify(5, "Gemini で検索クエリを生成中...")
     plan = await asyncio.to_thread(
         build_query_plan,
         query_ja,
@@ -44,6 +51,7 @@ async def run_pipeline(
     )
 
     # Stage 1: Collect arXiv papers and exclude cached IDs
+    _notify(15, "arXiv から論文を収集中...")
     raw_papers = await asyncio.to_thread(
         collect_arxiv_papers,
         plan,
@@ -53,16 +61,19 @@ async def run_pipeline(
     candidate_papers = exclude_seen_papers(raw_papers, seen_ids)
 
     # Stage 2: Quantitative metadata enrichment and filtering
+    _notify(25, f"定量フィルタリング開始 ({len(candidate_papers)}件)...")
     filtered_papers = await enrich_and_filter_papers(
         papers=candidate_papers,
         config=config.filter,
         s2_api_key=secrets.s2_api_key,
         openalex_email=secrets.openalex_email,
         request_interval_seconds=config.request_interval_seconds,
+        progress_callback=progress_callback,
     )
     passed_count = sum(1 for item in filtered_papers if item.decision.passed)
 
     # Stage 3: Qualitative evaluation and PDF deep review via Gemini
+    _notify(55, f"Gemini で定性評価開始 (通過 {passed_count}件)...")
     evaluated_papers = await evaluate_papers(
         filtered_papers=filtered_papers,
         plan=plan,
@@ -72,12 +83,15 @@ async def run_pipeline(
         pdf_model=config.models.pdf_evaluator,
         pdf_dir=config.paths.pdf_dir,
         request_interval_seconds=config.request_interval_seconds,
+        progress_callback=progress_callback,
     )
 
+    _notify(98, "結果を保存中...")
     for item in evaluated_papers:
         save_evaluated_paper(config.paths.db_path, item)
 
     if not save_report:
+        _notify(100, "完了")
         return None, evaluated_papers
 
     now = datetime.now(timezone.utc)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 import pyalex
 from semanticscholar import SemanticScholar
@@ -188,12 +189,17 @@ async def enrich_and_filter_papers(
     s2_api_key: str | None = None,
     openalex_email: str | None = None,
     request_interval_seconds: float = 2.0,
+    progress_callback: Callable[[int, str], None] | None = None,
 ) -> tuple[FilteredPaper, ...]:
     """Fetch external academic metadata politely with interval throttling and apply rules."""
     interval = max(request_interval_seconds, 1.5)
     results: list[FilteredPaper] = []
+    total = len(papers)
 
     for idx, paper in enumerate(papers):
+        if progress_callback and total > 0:
+            pct = 25 + int((idx / total) * 30)
+            progress_callback(pct, f"定量フィルタリング中 ({idx + 1}/{total}件)...")
         if idx > 0:
             await asyncio.sleep(interval)
         s2_meta = await asyncio.to_thread(_fetch_s2_paper_sync, paper.arxiv_id, s2_api_key)

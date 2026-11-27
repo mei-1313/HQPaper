@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+from collections.abc import Callable
 from pathlib import Path
 import httpx
 from google import genai
@@ -176,14 +177,19 @@ async def evaluate_papers(
     pdf_model: str = "gemini-3.5-flash-lite",
     pdf_dir: str | Path = "data/pdfs",
     request_interval_seconds: float = 2.0,
+    progress_callback: Callable[[int, str], None] | None = None,
 ) -> tuple[EvaluatedPaper, ...]:
     """Evaluate passed papers with Gemini Flash, then deep-review top picks with Pro."""
     client = genai.Client(api_key=api_key)
     interval = max(request_interval_seconds, 1.5)
     passed_items = tuple(item for item in filtered_papers if item.decision.passed)
+    total_passed = len(passed_items)
 
     evaluated: list[EvaluatedPaper] = []
     for idx, item in enumerate(passed_items):
+        if progress_callback and total_passed > 0:
+            pct = 55 + int((idx / total_passed) * 25)
+            progress_callback(pct, f"Gemini で一次評価中 ({idx + 1}/{total_passed}件)...")
         if idx > 0:
             await asyncio.sleep(interval)
         ev = await asyncio.to_thread(
@@ -207,6 +213,8 @@ async def evaluate_papers(
         reverse=True,
     )[: eval_config.max_pdf_reviews]
     deep_ids = {c.filtered_paper.paper.arxiv_id for c in pdf_candidates}
+    total_deep = len(deep_ids)
+    deep_done = 0
 
     final_results: list[EvaluatedPaper] = []
     for item in evaluated:
@@ -214,6 +222,11 @@ async def evaluate_papers(
         if arxiv_id not in deep_ids:
             final_results.append(item)
             continue
+        if progress_callback and total_deep > 0:
+            pct = 80 + int((deep_done / total_deep) * 18)
+            mode_label = "Introduction" if eval_config.review_mode == "introduction_only" else "PDF全文"
+            progress_callback(pct, f"{mode_label}レビュー中 ({deep_done + 1}/{total_deep}件)...")
+        deep_done += 1
         await asyncio.sleep(interval)
         dest = Path(pdf_dir) / f"{arxiv_id}.pdf"
         pdf_bytes = await asyncio.to_thread(

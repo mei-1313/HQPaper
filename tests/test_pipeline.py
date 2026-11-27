@@ -374,8 +374,12 @@ def test_estimate_run_cost_and_time_updates() -> None:
     root.withdraw()
     try:
         app = HQPaperApp(root)
+        assert app.query_var.get() == ""
         assert "最大5件" in app.estimate_var.get()
         app.max_results_var.set("10")
         assert "最大10件" in app.estimate_var.get()
+        app._result_queue.put(("progress", (42, "テスト進捗")))
+        app.root.update()
+        assert app.progress_var.get() == 0
     finally:
         root.destroy()
