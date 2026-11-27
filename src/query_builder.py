@@ -42,7 +42,7 @@ def build_query_plan(
     query_ja: str,
     categories: tuple[str, ...],
     api_key: str,
-    model_name: str = "gemini-2.5-flash",
+    model_name: str = "gemini-3.5-flash-lite",
 ) -> SearchQueryPlan:
     """Use Gemini Structured Outputs to expand a Japanese query into an arXiv search plan."""
     client = genai.Client(api_key=api_key)

@@ -13,9 +13,9 @@ class FrozenModel(BaseModel):
 
 
 class ModelsConfig(FrozenModel):
-    query_builder: str = "gemini-2.5-flash"
-    abstract_evaluator: str = "gemini-2.5-flash"
-    pdf_evaluator: str = "gemini-2.5-pro"
+    query_builder: str = "gemini-3.5-flash-lite"
+    abstract_evaluator: str = "gemini-3.5-flash-lite"
+    pdf_evaluator: str = "gemini-3.5-flash-lite"
 
 
 class FilterConfig(FrozenModel):

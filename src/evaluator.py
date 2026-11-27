@@ -102,8 +102,8 @@ async def evaluate_papers(
     plan: SearchQueryPlan,
     api_key: str,
     eval_config: EvaluationConfig,
-    abstract_model: str = "gemini-2.5-flash",
-    pdf_model: str = "gemini-2.5-pro",
+    abstract_model: str = "gemini-3.5-flash-lite",
+    pdf_model: str = "gemini-3.5-flash-lite",
     pdf_dir: str | Path = "data/pdfs",
     request_interval_seconds: float = 2.0,
 ) -> tuple[EvaluatedPaper, ...]:
