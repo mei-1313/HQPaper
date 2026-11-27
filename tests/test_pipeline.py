@@ -385,12 +385,12 @@ def test_estimate_run_cost_and_time_updates() -> None:
     from src.gui import HQPaperApp, estimate_run_cost_and_time
 
     cfg = AppConfig()
-    est_5 = estimate_run_cost_and_time(5, cfg)
-    est_1 = estimate_run_cost_and_time(1, cfg)
-    assert "上位5件表示 / 候補15件調査" in est_5
+    est_5 = estimate_run_cost_and_time(5, cfg, fast_mode=True)
+    est_1 = estimate_run_cost_and_time(1, cfg, fast_mode=False)
+    assert "上位5件表示 / 候補10件 / 高速" in est_5
     assert "所要時間" in est_5
     assert "Gemini API料金" in est_5
-    assert "上位1件表示 / 候補3件調査" in est_1
+    assert "上位1件表示 / 候補2件 / 通常" in est_1
     assert est_5 != est_1
 
     root = tk.Tk()
@@ -401,9 +401,11 @@ def test_estimate_run_cost_and_time_updates() -> None:
         assert app.export_dir_button.cget("text") == "保存フォルダ設定"
         assert app.skip_saved_check.cget("text") == "保存フォルダに存在する論文はスキップ"
         assert app.skip_saved_var.get() is True
-        assert "上位3件表示 / 候補9件調査" in app.estimate_var.get()
+        assert app.fast_mode_check.cget("text") == "高速モード"
+        assert app.fast_mode_var.get() is True
+        assert "上位3件表示 / 候補6件 / 高速" in app.estimate_var.get()
         app.max_results_var.set("10")
-        assert "上位10件表示 / 候補20件調査" in app.estimate_var.get()
+        assert "上位10件表示 / 候補20件 / 高速" in app.estimate_var.get()
         app._result_queue.put(("progress", (42, "テスト進捗")))
         app.root.update()
         assert app.progress_var.get() == 0

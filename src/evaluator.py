@@ -199,26 +199,35 @@ async def evaluate_papers(
     passed_items = tuple(item for item in filtered_papers if item.decision.passed)
     total_passed = len(passed_items)
 
-    evaluated: list[EvaluatedPaper] = []
-    for idx, item in enumerate(passed_items):
-        if progress_callback and total_passed > 0:
-            pct = 55 + int((idx / total_passed) * 25)
-            progress_callback(pct, f"Gemini で一次評価中 ({idx + 1}/{total_passed}件)...")
-        if idx > 0:
-            await asyncio.sleep(interval)
-        ev = await asyncio.to_thread(
-            _evaluate_abstract_sync, client, abstract_model, item, plan
-        )
-        evaluated.append(EvaluatedPaper(filtered_paper=item, evaluation=ev))
+    evaluated: list[EvaluatedPaper | None] = [None] * total_passed
+    sem = asyncio.Semaphore(2)
+    completed = 0
+
+    async def _eval_one(idx: int, item: FilteredPaper) -> None:
+        nonlocal completed
+        async with sem:
+            if idx > 0:
+                await asyncio.sleep(interval)
+            ev = await asyncio.to_thread(
+                _evaluate_abstract_sync, client, abstract_model, item, plan
+            )
+            evaluated[idx] = EvaluatedPaper(filtered_paper=item, evaluation=ev)
+            completed += 1
+            if progress_callback and total_passed > 0:
+                pct = 55 + int((completed / total_passed) * 25)
+                progress_callback(pct, f"Gemini で一次評価中 ({completed}/{total_passed}件)...")
+
+    await asyncio.gather(*(_eval_one(i, item) for i, item in enumerate(passed_items)))
+    evaluated_list = [e for e in evaluated if e is not None]
 
     if eval_config.review_mode == "abstract_only" or eval_config.max_pdf_reviews <= 0:
-        return tuple(evaluated)
+        return tuple(evaluated_list)
 
     # Select top candidates for Introduction or full PDF review
     pdf_candidates = sorted(
         (
             e
-            for e in evaluated
+            for e in evaluated_list
             if e.evaluation.is_recommended
             and e.evaluation.relevance_score >= eval_config.min_relevance_for_pdf
             and e.filtered_paper.paper.pdf_url
@@ -231,7 +240,7 @@ async def evaluate_papers(
     deep_done = 0
 
     final_results: list[EvaluatedPaper] = []
-    for item in evaluated:
+    for item in evaluated_list:
         arxiv_id = item.filtered_paper.paper.arxiv_id
         if arxiv_id not in deep_ids:
             final_results.append(item)

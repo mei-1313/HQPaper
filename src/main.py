@@ -16,8 +16,8 @@ from src.collector import (
 )
 from src.config import load_config, load_secrets
 from src.evaluator import evaluate_papers
-from src.filter import enrich_and_filter_papers
-from src.models import AppConfig, EnvSecrets, EvaluatedPaper
+from src.filter import enrich_and_filter_papers, merge_metadata
+from src.models import AppConfig, EnvSecrets, EvaluatedPaper, FilterDecision, FilteredPaper
 from src.query_builder import build_query_plan
 from src.reporter import render_markdown_report, write_markdown_report
 from src.storage import fetch_seen_ids, init_db, save_evaluated_paper
@@ -32,6 +32,7 @@ async def run_pipeline(
     progress_callback: Callable[[int, str], None] | None = None,
     top_k: int | None = None,
     skip_existing_dir: str | Path | None = None,
+    fast_mode: bool = False,
 ) -> tuple[Path | None, tuple[EvaluatedPaper, ...]]:
     """Execute the full 3-stage pipeline and return the report path and results."""
     if not secrets.gemini_api_key:
@@ -72,16 +73,31 @@ async def run_pipeline(
     )
     candidate_papers = exclude_seen_papers(raw_papers, excluded_ids)
 
-    # Stage 2: Quantitative metadata enrichment and filtering
-    _notify(25, f"定量フィルタリング開始 ({len(candidate_papers)}件)...")
-    filtered_papers = await enrich_and_filter_papers(
-        papers=candidate_papers,
-        config=config.filter,
-        s2_api_key=secrets.s2_api_key,
-        openalex_email=secrets.openalex_email,
-        request_interval_seconds=config.request_interval_seconds,
-        progress_callback=progress_callback,
-    )
+    # Stage 2: Quantitative metadata enrichment and filtering (skipped in fast_mode)
+    if fast_mode:
+        _notify(50, f"高速モード: 定量フィルタをスキップ ({len(candidate_papers)}件)...")
+        filtered_papers = tuple(
+            FilteredPaper(
+                paper=paper,
+                metadata=merge_metadata(paper.abstract, None, None),
+                decision=FilterDecision(
+                    passed=True,
+                    reasons=("Fast mode: direct Gemini evaluation",),
+                    is_cold_start_bypass=True,
+                ),
+            )
+            for paper in candidate_papers
+        )
+    else:
+        _notify(25, f"定量フィルタリング開始 ({len(candidate_papers)}件)...")
+        filtered_papers = await enrich_and_filter_papers(
+            papers=candidate_papers,
+            config=config.filter,
+            s2_api_key=secrets.s2_api_key,
+            openalex_email=secrets.openalex_email,
+            request_interval_seconds=config.request_interval_seconds,
+            progress_callback=progress_callback,
+        )
     passed_count = sum(1 for item in filtered_papers if item.decision.passed)
 
     # Stage 3: Qualitative evaluation and PDF deep review via Gemini

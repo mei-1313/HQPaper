@@ -222,9 +222,11 @@ async def enrich_and_filter_papers(
             progress_callback(pct, f"定量フィルタリング中 ({idx + 1}/{total}件)...")
         if idx > 0:
             await asyncio.sleep(interval)
-        s2_meta = await asyncio.to_thread(_fetch_s2_paper_sync, paper.arxiv_id, s2_api_key)
-        await asyncio.sleep(interval)
-        oa_meta = await asyncio.to_thread(_fetch_openalex_sync, paper.arxiv_id, openalex_email)
+        # S2 and OpenAlex are separate domains, so query both concurrently per paper
+        s2_meta, oa_meta = await asyncio.gather(
+            asyncio.to_thread(_fetch_s2_paper_sync, paper.arxiv_id, s2_api_key),
+            asyncio.to_thread(_fetch_openalex_sync, paper.arxiv_id, openalex_email),
+        )
 
         merged = merge_metadata(paper.abstract, s2_meta, oa_meta)
         decision = evaluate_filter_rules(paper, merged, config)

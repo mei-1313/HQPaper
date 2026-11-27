@@ -39,12 +39,13 @@ FLASH_LITE_OUTPUT_PRICE_PER_M = 2.50
 
 def compute_candidate_fetch_count(target_count: int) -> int:
     """Pure function determining how many arXiv candidates to fetch for top-K selection."""
-    return min(max(target_count, 1) * 3, 20)
+    return min(max(target_count, 1) * 2, 20)
 
 
 def estimate_run_cost_and_time(
     target_count: int,
     config: AppConfig,
+    fast_mode: bool = True,
 ) -> str:
     """Pure function estimating execution time and Gemini API cost for top-K search."""
     k = max(1, min(target_count, 10))
@@ -55,9 +56,12 @@ def estimate_run_cost_and_time(
         0 if mode == "abstract_only" else min(n, max(config.evaluation.max_pdf_reviews, 0))
     )
 
-    # Time estimate in seconds (Stage 0-1 + Stage 2 + Stage 3)
-    min_sec = int(4 + n * (interval * 2 + 1.0) + n * (interval + 1.0))
-    max_sec = int(8 + n * (interval * 2 + 2.5) + n * (interval + 2.5))
+    # Time estimate in seconds (Stage 0-1 + Stage 2 [unless fast_mode] + 2-parallel Stage 3)
+    stage2_min = 0 if fast_mode else n * (interval + 1.0)
+    stage2_max = 0 if fast_mode else n * (interval + 2.5)
+    eval_batches = (n + 1) // 2
+    min_sec = int(4 + stage2_min + eval_batches * (interval + 1.0))
+    max_sec = int(8 + stage2_max + eval_batches * (interval + 2.5))
     if mode == "introduction_only":
         min_sec += int(review_count * (interval * 2 + 3))
         max_sec += int(review_count * (interval * 2 + 6))
@@ -97,8 +101,9 @@ def estimate_run_cost_and_time(
     jpy_min = max(1, round(usd_min * USD_TO_JPY))
     jpy_max = max(1, round(usd_max * USD_TO_JPY))
 
+    mode_label = "高速" if fast_mode else "通常"
     return (
-        f"目安（上位{k}件表示 / 候補{n}件調査）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
+        f"目安（上位{k}件表示 / 候補{n}件 / {mode_label}）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
         f"Gemini API料金 約${usd_min:.3f}〜${usd_max:.3f}（約{jpy_min}〜{jpy_max}円 / Paid Tier換算・Free Tierは無料）"
     )
 
@@ -359,6 +364,20 @@ class HQPaperApp:
         )
         self.skip_saved_check.pack(side=tk.LEFT)
 
+        self.fast_mode_var = tk.BooleanVar(value=True)
+        self.fast_mode_check = tk.Checkbutton(
+            action_row,
+            text="高速モード",
+            variable=self.fast_mode_var,
+            font=("Sans", 10),
+            fg=COLOR_BLACK,
+            bg=COLOR_SURFACE,
+            activebackground=COLOR_SURFACE,
+            selectcolor=COLOR_WHITE,
+        )
+        self.fast_mode_check.pack(side=tk.LEFT, padx=(10, 0))
+        self.fast_mode_var.trace_add("write", lambda *_args: self._update_estimate_label())
+
         self.download_button = tk.Button(
             action_row,
             text="PDFを一括保存",
@@ -505,6 +524,7 @@ class HQPaperApp:
         self.config = config
         secrets = load_secrets(self.env_path)
         skip_dir = self._export_dir if (self.skip_saved_var.get() and self._export_dir) else None
+        is_fast = self.fast_mode_var.get()
 
         def on_progress(pct: int, msg: str) -> None:
             self._result_queue.put(("progress", (pct, msg)))
@@ -521,6 +541,7 @@ class HQPaperApp:
                         progress_callback=on_progress,
                         top_k=target_count,
                         skip_existing_dir=skip_dir,
+                        fast_mode=is_fast,
                     )
                 )
                 self._result_queue.put(("search_success", evaluated))
@@ -539,7 +560,9 @@ class HQPaperApp:
         if count < 1 or count > 10:
             self.estimate_var.set("目安: 検索数は 1〜10 の範囲で指定してください。")
             return
-        self.estimate_var.set(estimate_run_cost_and_time(count, self.config))
+        self.estimate_var.set(
+            estimate_run_cost_and_time(count, self.config, fast_mode=self.fast_mode_var.get())
+        )
 
     def _poll_queue(self) -> None:
         try:
