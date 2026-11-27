@@ -1,0 +1,226 @@
+"""Unit tests for the HQPaper pipeline using mocks (no external network calls)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from src.collector import exclude_seen_papers, normalize_arxiv_id
+from src.filter import evaluate_filter_rules, extract_code_urls, merge_metadata
+from src.main import run_pipeline
+from src.models import (
+    AppConfig,
+    AuthorMetrics,
+    EnvSecrets,
+    EvaluationConfig,
+    EvaluatedPaper,
+    FilterConfig,
+    FilterDecision,
+    FilteredPaper,
+    PaperEvaluation,
+    PaperMetadata,
+    PathsConfig,
+    RawPaper,
+    SearchQueryPlan,
+)
+from src.query_builder import build_arxiv_query_string, build_query_plan
+from src.reporter import render_markdown_report
+from src.storage import fetch_seen_ids, init_db, load_recent_recommendations, save_evaluated_paper
+
+
+def _sample_paper(
+    arxiv_id: str = "2601.00001",
+    abstract: str = "We study embodied physical AI policies.",
+    days_ago: int = 3,
+) -> RawPaper:
+    now = datetime(2026, 11, 28, tzinfo=timezone.utc)
+    return RawPaper(
+        arxiv_id=arxiv_id,
+        title="Physical AI Policy Learning",
+        abstract=abstract,
+        authors=("Alice", "Bob"),
+        published_at=now - timedelta(days=days_ago),
+        categories=("cs.AI",),
+        pdf_url=f"https://arxiv.org/pdf/{arxiv_id}.pdf",
+        entry_url=f"https://arxiv.org/abs/{arxiv_id}",
+    )
+
+
+def test_build_arxiv_query_string() -> None:
+    q = build_arxiv_query_string(("cs.AI", "cs.RO"), ("physical AI", "robotics"))
+    assert q == '(cat:cs.AI OR cat:cs.RO) AND (all:"physical AI" OR all:robotics)'
+
+
+def test_build_query_plan_with_mock_gemini() -> None:
+    mock_response = MagicMock()
+    mock_response.text = (
+        '{"intent_summary_en": "Papers on physical AI and embodied robotics", '
+        '"keywords": ["physical AI", "embodied AI", "robotics"]}'
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = mock_response
+
+    with patch("src.query_builder.genai.Client", return_value=mock_client):
+        plan = build_query_plan(
+            query_ja="フィジカルAIに関する論文",
+            categories=("cs.AI",),
+            api_key="dummy-key",
+        )
+
+    assert plan.original_query_ja == "フィジカルAIに関する論文"
+    assert "physical AI" in plan.keywords
+    assert "cat:cs.AI" in plan.arxiv_query
+
+
+def test_normalize_and_exclude_seen_papers() -> None:
+    assert normalize_arxiv_id("http://arxiv.org/abs/2501.12345v2") == "2501.12345"
+    p1 = _sample_paper("2601.00001")
+    p2 = _sample_paper("2601.00002")
+    filtered = exclude_seen_papers((p1, p2), frozenset({"2601.00001"}))
+    assert [p.arxiv_id for p in filtered] == ["2601.00002"]
+
+
+def test_extract_code_urls_and_filter_conditions() -> None:
+    now = datetime(2026, 11, 28, tzinfo=timezone.utc)
+    cfg = FilterConfig(
+        min_h_index=10,
+        min_citations_per_year=5,
+        top_venues=("NeurIPS", "ICRA"),
+        top_institutions=("Google",),
+        allow_cold_start_bypass=True,
+    )
+
+    # Condition C: GitHub URL in abstract
+    p_code = _sample_paper(abstract="Code is at https://github.com/example/physical-ai.")
+    urls = extract_code_urls(p_code.abstract)
+    assert urls == ("https://github.com/example/physical-ai",)
+    meta_c = merge_metadata(p_code.abstract, None, None)
+    dec_c = evaluate_filter_rules(p_code, meta_c, cfg, now=now)
+    assert dec_c.passed is True
+    assert not dec_c.is_cold_start_bypass
+
+    # Condition A: Author h-index >= 10
+    p_old = _sample_paper(days_ago=60)
+    meta_a = PaperMetadata(
+        author_metrics=(AuthorMetrics(name="Alice", h_index=15),),
+    )
+    dec_a = evaluate_filter_rules(p_old, meta_a, cfg, now=now)
+    assert dec_a.passed is True
+
+    # Cold-start bypass for unindexed recent paper
+    p_new = _sample_paper(days_ago=2)
+    dec_bypass = evaluate_filter_rules(p_new, PaperMetadata(), cfg, now=now)
+    assert dec_bypass.passed is True
+    assert dec_bypass.is_cold_start_bypass is True
+
+    # Reject old unindexed paper with no code URL
+    dec_fail = evaluate_filter_rules(p_old, PaperMetadata(), cfg, now=now)
+    assert dec_fail.passed is False
+
+
+def test_storage_roundtrip(tmp_path: Path) -> None:
+    db_path = tmp_path / "papers.db"
+    init_db(db_path)
+
+    paper = _sample_paper("2601.99999")
+    evaluated = EvaluatedPaper(
+        filtered_paper=FilteredPaper(
+            paper=paper,
+            metadata=PaperMetadata(has_code_url=True, code_urls=("https://github.com/a/b",)),
+            decision=FilterDecision(passed=True, reasons=("Condition C: code repository URL found",)),
+        ),
+        evaluation=PaperEvaluation(
+            relevance_score=9,
+            novelty_score=8,
+            rigor_score=8,
+            summary_ja="1行目。\n2行目。\n3行目。",
+            key_contributions=("貢献1", "貢献2"),
+            is_recommended=True,
+        ),
+    )
+    save_evaluated_paper(db_path, evaluated)
+    assert "2601.99999" in fetch_seen_ids(db_path)
+    recs = load_recent_recommendations(db_path)
+    assert len(recs) == 1
+
+
+def test_render_markdown_report() -> None:
+    plan = SearchQueryPlan(
+        original_query_ja="フィジカルAIに関する論文",
+        intent_summary_en="Physical AI research",
+        keywords=("physical AI",),
+        categories=("cs.AI",),
+        arxiv_query='(cat:cs.AI) AND (all:"physical AI")',
+    )
+    item = EvaluatedPaper(
+        filtered_paper=FilteredPaper(
+            paper=_sample_paper("2601.00001"),
+            metadata=PaperMetadata(),
+            decision=FilterDecision(passed=True, reasons=("Cold-start bypass",), is_cold_start_bypass=True),
+        ),
+        evaluation=PaperEvaluation(
+            relevance_score=9,
+            novelty_score=8,
+            rigor_score=7,
+            summary_ja="実世界ロボット制御の基盤モデルを提案。",
+            key_contributions=("高い汎化性能",),
+            is_recommended=True,
+        ),
+    )
+    md = render_markdown_report(plan, (item,), total_collected=5, total_filtered=1)
+    assert "フィジカルAIに関する論文" in md
+    assert "Physical AI Policy Learning" in md
+    assert "9/10" in md
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_end_to_end_mocked(tmp_path: Path) -> None:
+    cfg = AppConfig(
+        request_interval_seconds=0.0,
+        paths=PathsConfig(
+            db_path=str(tmp_path / "papers.db"),
+            pdf_dir=str(tmp_path / "pdfs"),
+            report_dir=str(tmp_path / "reports"),
+        ),
+        evaluation=EvaluationConfig(min_relevance_for_pdf=10, max_pdf_reviews=0),
+    )
+    secrets = EnvSecrets(gemini_api_key="dummy-key")
+    plan = SearchQueryPlan(
+        original_query_ja="フィジカルAIに関する論文",
+        intent_summary_en="Physical AI",
+        keywords=("physical AI",),
+        categories=("cs.AI",),
+        arxiv_query='(cat:cs.AI) AND (all:"physical AI")',
+    )
+    paper = _sample_paper("2601.11111", abstract="Code: https://github.com/org/repo")
+    filtered = FilteredPaper(
+        paper=paper,
+        metadata=PaperMetadata(has_code_url=True, code_urls=("https://github.com/org/repo",)),
+        decision=FilterDecision(passed=True, reasons=("Condition C",)),
+    )
+    evaluated = EvaluatedPaper(
+        filtered_paper=filtered,
+        evaluation=PaperEvaluation(
+            relevance_score=8,
+            novelty_score=8,
+            rigor_score=8,
+            summary_ja="テスト要約。",
+            key_contributions=("テスト貢献",),
+            is_recommended=True,
+        ),
+    )
+
+    with (
+        patch("src.main.build_query_plan", return_value=plan),
+        patch("src.main.collect_arxiv_papers", return_value=(paper,)),
+        patch("src.main.enrich_and_filter_papers", return_value=(filtered,)),
+        patch("src.main.evaluate_papers", return_value=(evaluated,)),
+    ):
+        report_path, results = await run_pipeline("フィジカルAIに関する論文", cfg, secrets)
+
+    assert report_path.exists()
+    assert len(results) == 1
+    assert "2601.11111" in fetch_seen_ids(cfg.paths.db_path)

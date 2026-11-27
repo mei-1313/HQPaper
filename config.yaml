@@ -1,0 +1,49 @@
+# HQPaper Pipeline Configuration
+default_query: "フィジカルAIに関する論文"
+categories:
+  - "cs.AI"
+max_results: 20
+request_interval_seconds: 2.0
+
+models:
+  query_builder: "gemini-2.5-flash"
+  abstract_evaluator: "gemini-2.5-flash"
+  pdf_evaluator: "gemini-2.5-pro"
+
+filter:
+  min_h_index: 10
+  min_citations_per_year: 5
+  top_venues:
+    - "NeurIPS"
+    - "ICML"
+    - "ICLR"
+    - "ACL"
+    - "CVPR"
+    - "AAAI"
+    - "IJCAI"
+    - "ICRA"
+    - "IROS"
+    - "CoRL"
+  top_institutions:
+    - "Google"
+    - "DeepMind"
+    - "OpenAI"
+    - "Meta"
+    - "Microsoft"
+    - "Stanford"
+    - "MIT"
+    - "Berkeley"
+    - "CMU"
+    - "NVIDIA"
+    - "ETH Zurich"
+    - "University of Tokyo"
+  allow_cold_start_bypass: true
+
+evaluation:
+  min_relevance_for_pdf: 7
+  max_pdf_reviews: 3
+
+paths:
+  db_path: "data/papers.db"
+  pdf_dir: "data/pdfs"
+  report_dir: "reports"

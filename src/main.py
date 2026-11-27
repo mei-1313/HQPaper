@@ -1,0 +1,153 @@
+"""CLI entrypoint and pipeline orchestration for HQPaper."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from src.collector import collect_arxiv_papers, exclude_seen_papers
+from src.config import load_config, load_secrets
+from src.evaluator import evaluate_papers
+from src.filter import enrich_and_filter_papers
+from src.models import AppConfig, EnvSecrets, EvaluatedPaper
+from src.query_builder import build_query_plan
+from src.reporter import render_markdown_report, write_markdown_report
+from src.storage import fetch_seen_ids, init_db, save_evaluated_paper
+
+
+async def run_pipeline(
+    query_ja: str,
+    config: AppConfig,
+    secrets: EnvSecrets,
+    use_cache: bool = True,
+) -> tuple[Path, tuple[EvaluatedPaper, ...]]:
+    """Execute the full 3-stage pipeline and return the report path and results."""
+    if not secrets.gemini_api_key:
+        raise ValueError(
+            "GEMINI_API_KEY が設定されていません。.env ファイルまたは環境変数に設定してください。"
+        )
+
+    init_db(config.paths.db_path)
+    seen_ids = fetch_seen_ids(config.paths.db_path) if use_cache else frozenset()
+
+    # Stage 0: Translate Japanese prompt to structured arXiv query
+    plan = await asyncio.to_thread(
+        build_query_plan,
+        query_ja,
+        config.categories,
+        secrets.gemini_api_key,
+        config.models.query_builder,
+    )
+
+    # Stage 1: Collect arXiv papers and exclude cached IDs
+    raw_papers = await asyncio.to_thread(
+        collect_arxiv_papers,
+        plan,
+        config.max_results,
+        config.request_interval_seconds,
+    )
+    candidate_papers = exclude_seen_papers(raw_papers, seen_ids)
+
+    # Stage 2: Quantitative metadata enrichment and filtering
+    filtered_papers = await enrich_and_filter_papers(
+        papers=candidate_papers,
+        config=config.filter,
+        s2_api_key=secrets.s2_api_key,
+        openalex_email=secrets.openalex_email,
+        request_interval_seconds=config.request_interval_seconds,
+    )
+    passed_count = sum(1 for item in filtered_papers if item.decision.passed)
+
+    # Stage 3: Qualitative evaluation and PDF deep review via Gemini
+    evaluated_papers = await evaluate_papers(
+        filtered_papers=filtered_papers,
+        plan=plan,
+        api_key=secrets.gemini_api_key,
+        eval_config=config.evaluation,
+        abstract_model=config.models.abstract_evaluator,
+        pdf_model=config.models.pdf_evaluator,
+        pdf_dir=config.paths.pdf_dir,
+        request_interval_seconds=config.request_interval_seconds,
+    )
+
+    for item in evaluated_papers:
+        save_evaluated_paper(config.paths.db_path, item)
+
+    now = datetime.now(timezone.utc)
+    markdown = render_markdown_report(
+        plan=plan,
+        evaluated_papers=evaluated_papers,
+        total_collected=len(candidate_papers),
+        total_filtered=passed_count,
+        generated_at=now,
+    )
+    report_path = write_markdown_report(config.paths.report_dir, markdown, generated_at=now)
+    return report_path, evaluated_papers
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="HQPaper: 日本語の検索文から高品質なarXiv論文を収集・評価するパイプライン"
+    )
+    parser.add_argument(
+        "query",
+        nargs="?",
+        default=None,
+        help="日本語の検索文（例: 'フィジカルAIに関する論文'）。省略時は config.yaml の default_query を使用",
+    )
+    parser.add_argument(
+        "--config",
+        default="config.yaml",
+        help="設定ファイルのパス (デフォルト: config.yaml)",
+    )
+    parser.add_argument(
+        "--env",
+        default=".env",
+        help=".env ファイルのパス (デフォルト: .env)",
+    )
+    parser.add_argument(
+        "--max-results",
+        type=int,
+        default=None,
+        help="arXiv から取得する最大論文数",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="SQLite の既読キャッシュを無視して再取得する",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    config = load_config(args.config)
+    if args.max_results is not None:
+        config = config.model_copy(update={"max_results": args.max_results})
+    secrets = load_secrets(args.env)
+    query_ja = args.query or config.default_query
+
+    try:
+        report_path, evaluated = asyncio.run(
+            run_pipeline(
+                query_ja=query_ja,
+                config=config,
+                secrets=secrets,
+                use_cache=not args.no_cache,
+            )
+        )
+    except ValueError as exc:
+        print(f"設定エラー: {exc}", file=sys.stderr)
+        return 1
+
+    rec_count = sum(1 for e in evaluated if e.evaluation.is_recommended)
+    print(f"完了: {len(evaluated)}件を評価し、{rec_count}件を推奨しました。")
+    print(f"レポート出力先: {report_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

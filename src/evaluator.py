@@ -1,0 +1,160 @@
+"""Stage 3: Qualitative evaluation and PDF deep-dive via Gemini API."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+import httpx
+from google import genai
+from google.genai import types
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+from src.models import (
+    EvaluatedPaper,
+    EvaluationConfig,
+    FilteredPaper,
+    PaperEvaluation,
+    SearchQueryPlan,
+)
+
+
+def _build_abstract_prompt(item: FilteredPaper, plan: SearchQueryPlan) -> str:
+    paper = item.paper
+    reasons = ", ".join(item.decision.reasons)
+    return (
+        "You are an expert AI researcher reviewing an arXiv preprint.\n"
+        f"User's research request (Japanese): {plan.original_query_ja}\n"
+        f"Research intent (English): {plan.intent_summary_en}\n\n"
+        f"Title: {paper.title}\n"
+        f"Authors: {', '.join(paper.authors)}\n"
+        f"Quantitative filter notes: {reasons}\n"
+        f"Abstract:\n{paper.abstract}\n\n"
+        "Evaluate relevance to the user's request, novelty, and methodological rigor (1-10). "
+        "Provide a concise 3-line summary in Japanese (`summary_ja`) covering "
+        "problem, proposed method, and key results, plus key contributions."
+    )
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1.5, min=2, max=10))
+def _evaluate_abstract_sync(
+    client: genai.Client,
+    model_name: str,
+    item: FilteredPaper,
+    plan: SearchQueryPlan,
+) -> PaperEvaluation:
+    prompt = _build_abstract_prompt(item, plan)
+    response = client.models.generate_content(
+        model=model_name,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=PaperEvaluation,
+            temperature=0.2,
+        ),
+    )
+    return PaperEvaluation.model_validate_json(response.text)
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1.5, min=2, max=10))
+def _download_pdf_sync(pdf_url: str, dest_path: Path) -> bytes:
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    if dest_path.exists():
+        return dest_path.read_bytes()
+    with httpx.Client(timeout=60.0, follow_redirects=True) as http_client:
+        resp = http_client.get(pdf_url)
+        resp.raise_for_status()
+        dest_path.write_bytes(resp.content)
+        return resp.content
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1.5, min=2, max=10))
+def _deep_review_pdf_sync(
+    client: genai.Client,
+    model_name: str,
+    pdf_bytes: bytes,
+    item: FilteredPaper,
+    plan: SearchQueryPlan,
+) -> str:
+    prompt = (
+        "Read the attached full paper PDF and produce a structured deep-dive review in Japanese.\n"
+        f"User's research interest: {plan.original_query_ja}\n"
+        f"Paper title: {item.paper.title}\n\n"
+        "Cover the following points clearly in Markdown bullet points:\n"
+        "1. 解決しようとしている課題と既存手法の限界\n"
+        "2. 提案手法のアーキテクチャ・数式・アルゴリズムの要点\n"
+        "3. 実験設定・評価指標・ベースラインとの比較結果\n"
+        "4. 限界点・注意点（再現性や前提条件など）\n"
+        "5. 実務・研究への応用可能性"
+    )
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[
+            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+            prompt,
+        ],
+        config=types.GenerateContentConfig(temperature=0.2),
+    )
+    return (response.text or "").strip()
+
+
+async def evaluate_papers(
+    filtered_papers: tuple[FilteredPaper, ...],
+    plan: SearchQueryPlan,
+    api_key: str,
+    eval_config: EvaluationConfig,
+    abstract_model: str = "gemini-2.5-flash",
+    pdf_model: str = "gemini-2.5-pro",
+    pdf_dir: str | Path = "data/pdfs",
+    request_interval_seconds: float = 2.0,
+) -> tuple[EvaluatedPaper, ...]:
+    """Evaluate passed papers with Gemini Flash, then deep-review top picks with Pro."""
+    client = genai.Client(api_key=api_key)
+    interval = max(request_interval_seconds, 1.5)
+    passed_items = tuple(item for item in filtered_papers if item.decision.passed)
+
+    evaluated: list[EvaluatedPaper] = []
+    for idx, item in enumerate(passed_items):
+        if idx > 0:
+            await asyncio.sleep(interval)
+        ev = await asyncio.to_thread(
+            _evaluate_abstract_sync, client, abstract_model, item, plan
+        )
+        evaluated.append(EvaluatedPaper(filtered_paper=item, evaluation=ev))
+
+    # Select top candidates for full PDF deep review
+    pdf_candidates = sorted(
+        (
+            e
+            for e in evaluated
+            if e.evaluation.is_recommended
+            and e.evaluation.relevance_score >= eval_config.min_relevance_for_pdf
+            and e.filtered_paper.paper.pdf_url
+        ),
+        key=lambda e: (e.evaluation.relevance_score, e.evaluation.novelty_score),
+        reverse=True,
+    )[: eval_config.max_pdf_reviews]
+    deep_ids = {c.filtered_paper.paper.arxiv_id for c in pdf_candidates}
+
+    final_results: list[EvaluatedPaper] = []
+    for item in evaluated:
+        arxiv_id = item.filtered_paper.paper.arxiv_id
+        if arxiv_id not in deep_ids:
+            final_results.append(item)
+            continue
+        await asyncio.sleep(interval)
+        dest = Path(pdf_dir) / f"{arxiv_id}.pdf"
+        pdf_bytes = await asyncio.to_thread(
+            _download_pdf_sync, item.filtered_paper.paper.pdf_url, dest
+        )
+        await asyncio.sleep(interval)
+        deep_summary = await asyncio.to_thread(
+            _deep_review_pdf_sync,
+            client,
+            pdf_model,
+            pdf_bytes,
+            item.filtered_paper,
+            plan,
+        )
+        final_results.append(item.model_copy(update={"deep_summary_ja": deep_summary}))
+
+    return tuple(final_results)
