@@ -30,15 +30,20 @@ def format_friendly_error(exc: Exception) -> str:
             "api_key_invalid",
             "api key not valid",
             "invalid api key",
-            "unauthenticated",
-            "permission_denied",
-            "401",
-            "403",
         ),
+    ) or (
+        _matches_any(message, ("401", "403", "unauthenticated", "permission_denied"))
+        and _matches_any(message, ("gemini", "generativelanguage", "google"))
     ):
         return (
             "Gemini APIキーが未設定または無効です。"
             "右上の「APIキー設定」から正しい GEMINI_API_KEY を設定してください。"
+        )
+
+    if _matches_any(message, ("401", "403", "forbidden", "unauthorized")):
+        return (
+            "対象サイトのアクセス制限（403 Forbidden 等）により PDF を直接ダウンロードできませんでした。"
+            "「論文ページを開く」または「ブラウザでPDFを開く」からご確認ください。"
         )
 
     if _matches_any(message, ("404", "not found")):

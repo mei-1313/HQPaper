@@ -700,6 +700,9 @@ def test_friendly_error_formatting_and_gui_display(tmp_path: Path) -> None:
     assert "上限" in format_friendly_error(RuntimeError("429 RESOURCE_EXHAUSTED"))
     assert "ネットワーク" in format_friendly_error(TimeoutError("timed out"))
     assert "404 Not Found" in format_friendly_error(Exception("Client error '404 Not Found'"))
+    assert "アクセス制限" in format_friendly_error(
+        Exception("Client error '403 Forbidden' for url 'https://example.com/paper.pdf'")
+    )
     assert "中止" in format_friendly_error(SearchCancelledError("cancelled"))
 
     cfg_file = tmp_path / "config.yaml"
