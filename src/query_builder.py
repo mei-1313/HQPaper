@@ -22,8 +22,15 @@ class _GeminiKeywordPayload(FrozenModel):
     constraint_keywords: tuple[str, ...] = Field(
         default=(),
         description=(
-            "Optional required constraint terms (e.g., specific region, market, or entity like "
-            "'Japan', 'Japanese', 'Tokyo Stock Exchange', 'Nikkei', 'TOPIX'). Leave empty if none."
+            "Optional required topic/domain constraint terms (e.g., specific research subject like "
+            "'Japan', 'Japanese stock market', 'Nikkei', 'TOPIX'). Do NOT put author affiliation/company constraints here."
+        ),
+    )
+    affiliation_constraint: str = Field(
+        default="",
+        description=(
+            "Optional author affiliation or organization constraint (e.g., 'Japanese company', "
+            "'Toyota or Sony', 'Google DeepMind'). Leave empty if not specified."
         ),
     )
     categories: tuple[str, ...] = Field(
@@ -85,9 +92,11 @@ def build_query_plan(
         "1. Select 1 to 3 most appropriate arXiv categories for the topic "
         "(e.g., cs.AI, cs.LG, cs.CV, cs.CL, cs.RO for AI/robotics; q-fin.TR, q-fin.PM, q-fin.ST, q-fin.CP for finance/markets; stat.ML for statistics).\n"
         "2. Put the core topic/method terms in `keywords` (4 to 8 English terms, e.g., 'candlestick', 'technical analysis', 'technical indicators').\n"
-        "3. CRITICAL: If the request specifies a specific region, market, language, or proper noun constraint "
-        "(e.g., 日本株式市場 -> 'Japan', 'Japanese', 'Tokyo Stock Exchange', 'Nikkei', 'TOPIX'), "
-        "put those terms in `constraint_keywords` so they are AND-ed with `keywords`. Leave `constraint_keywords` empty if there is no such constraint."
+        "3. TOPIC CONSTRAINTS (`constraint_keywords`): If the research subject itself is about a specific market or domain "
+        "(e.g., 日本株式市場での研究 -> 'Japan', 'Japanese stock market', 'Nikkei', 'TOPIX'), put those in `constraint_keywords`.\n"
+        "4. AUTHOR/ORGANIZATION CONSTRAINTS (`affiliation_constraint`): If the user asks for papers PUBLISHED BY a specific type of company, "
+        "country's organizations, or institution (e.g., 日本企業の論文, Googleの論文), do NOT put 'Japan' or company names in `constraint_keywords` "
+        "(because arXiv abstracts rarely mention author affiliations). Instead, describe the requirement in `affiliation_constraint` (e.g., 'Japanese company / corporation')."
     )
     response = client.models.generate_content(
         model=model_name,
@@ -108,6 +117,7 @@ def build_query_plan(
         intent_summary_en=payload.intent_summary_en,
         keywords=payload.keywords,
         constraint_keywords=payload.constraint_keywords,
+        affiliation_constraint=payload.affiliation_constraint.strip(),
         categories=selected_categories,
         arxiv_query=arxiv_query,
     )

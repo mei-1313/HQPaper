@@ -77,10 +77,11 @@ async def run_pipeline(
     # Stage 1: Collect arXiv papers and exclude skipped IDs
     _check_cancelled()
     _notify(15, "arXiv から論文を収集中...")
+    fetch_limit = max(config.max_results, 20) if plan.affiliation_constraint else config.max_results
     raw_papers = await asyncio.to_thread(
         collect_arxiv_papers,
         plan,
-        config.max_results,
+        fetch_limit,
         config.request_interval_seconds,
     )
     candidate_papers = exclude_seen_papers(raw_papers, excluded_ids)

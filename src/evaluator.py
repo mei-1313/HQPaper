@@ -28,12 +28,42 @@ class _CompactEvaluation(FrozenModel):
     relevance_score: int = Field(ge=1, le=10)
     novelty_score: int = Field(ge=1, le=10)
     rigor_score: int = Field(ge=1, le=10)
+    affiliations_summary: str = Field(
+        default="",
+        description="Short comma-separated organization/company names of the authors if known, else empty.",
+    )
     is_recommended: bool
 
 
-def _build_abstract_prompt(item: FilteredPaper, plan: SearchQueryPlan) -> str:
+def extract_first_page_header(pdf_bytes: bytes, max_chars: int = 2500) -> str:
+    """Extract author/affiliation header text from the first page of a PDF."""
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        if not reader.pages:
+            return ""
+        text = (reader.pages[0].extract_text() or "").strip()
+        return text[:max_chars]
+    except Exception:
+        return ""
+
+
+def _build_abstract_prompt(
+    item: FilteredPaper,
+    plan: SearchQueryPlan,
+    header_text: str = "",
+) -> str:
     paper = item.paper
     reasons = ", ".join(item.decision.reasons)
+    aff_block = ""
+    if header_text:
+        aff_block = f"First-page author/affiliation header:\n{header_text}\n\n"
+    aff_rule = ""
+    if plan.affiliation_constraint:
+        aff_rule = (
+            f"- AUTHOR/ORGANIZATION CONSTRAINT ({plan.affiliation_constraint}): Check the author/affiliation header "
+            "and metadata. If the authors do NOT belong to an organization matching this constraint, "
+            "you MUST set `relevance_score` <= 3 and `is_recommended = False`.\n"
+        )
     return (
         "You are an expert AI researcher reviewing an arXiv preprint.\n"
         f"User's research request (Japanese): {plan.original_query_ja}\n"
@@ -41,17 +71,19 @@ def _build_abstract_prompt(item: FilteredPaper, plan: SearchQueryPlan) -> str:
         f"Title: {paper.title}\n"
         f"Authors: {', '.join(paper.authors)}\n"
         f"Quantitative filter notes: {reasons}\n"
+        f"{aff_block}"
         f"Abstract:\n{paper.abstract}\n\n"
         "Evaluate relevance to the user's request, novelty, and methodological rigor (1-10).\n"
         "STRICT RELEVANCE RULE:\n"
         "- If the user's request specifies a particular market, region, language, or target domain "
         "(e.g., Japanese stock market), papers that do NOT directly address or apply to that specific target "
         "MUST receive a low `relevance_score` (<= 4) and `is_recommended = False`.\n"
+        f"{aff_rule}"
         "When scoring `rigor_score`, also assess academic writing quality and objectivity:\n"
         "- Check for appropriate hedging (e.g., 'suggest', 'indicate' rather than unsupported overclaims like 'proves').\n"
         "- Penalize subjective hype or vague quantifiers (e.g., 'very', 'dramatically', 'a lot of') lacking quantitative backing.\n"
         "- Check logical clarity, precise terminology, and whether claims match the stated evidence.\n\n"
-        "Return only the numeric scores and `is_recommended` boolean."
+        "Return numeric scores, `affiliations_summary` (short organization/company names if visible, else ''), and `is_recommended`."
     )
 
 
@@ -61,8 +93,9 @@ def _evaluate_abstract_sync(
     model_name: str,
     item: FilteredPaper,
     plan: SearchQueryPlan,
+    header_text: str = "",
 ) -> PaperEvaluation:
-    prompt = _build_abstract_prompt(item, plan)
+    prompt = _build_abstract_prompt(item, plan, header_text=header_text)
     response = client.models.generate_content(
         model=model_name,
         contents=prompt,
@@ -77,6 +110,7 @@ def _evaluate_abstract_sync(
         relevance_score=compact.relevance_score,
         novelty_score=compact.novelty_score,
         rigor_score=compact.rigor_score,
+        affiliations_summary=compact.affiliations_summary.strip(),
         is_recommended=compact.is_recommended,
     )
 
@@ -212,8 +246,18 @@ async def evaluate_papers(
         async with sem:
             if idx > 0:
                 await asyncio.sleep(interval)
+            header_text = ""
+            if plan.affiliation_constraint and item.paper.pdf_url:
+                try:
+                    dest = Path(pdf_dir) / f"{item.paper.arxiv_id}.pdf"
+                    pdf_bytes = await asyncio.to_thread(
+                        _download_pdf_sync, item.paper.pdf_url, dest
+                    )
+                    header_text = extract_first_page_header(pdf_bytes)
+                except Exception:
+                    header_text = ""
             ev = await asyncio.to_thread(
-                _evaluate_abstract_sync, client, abstract_model, item, plan
+                _evaluate_abstract_sync, client, abstract_model, item, plan, header_text
             )
             evaluated[idx] = EvaluatedPaper(filtered_paper=item, evaluation=ev)
             completed += 1

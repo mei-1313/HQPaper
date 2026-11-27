@@ -1027,6 +1027,15 @@ class HQPaperApp:
                 anchor="w",
             ).pack(fill=tk.X, padx=14, pady=(0, 4))
 
+            if ev.affiliations_summary:
+                ctk.CTkLabel(
+                    card,
+                    text=f"所属: {ev.affiliations_summary}",
+                    font=self._font(14, bold=True),
+                    text_color=COLOR_BLACK,
+                    anchor="w",
+                ).pack(fill=tk.X, padx=14, pady=(0, 4))
+
             ctk.CTkLabel(
                 card,
                 text=f"通過理由: {', '.join(decision.reasons)}",

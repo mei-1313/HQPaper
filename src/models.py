@@ -72,6 +72,10 @@ class SearchQueryPlan(FrozenModel):
         default=(),
         description="Required constraint keywords (e.g., region, specific market, target entity) AND-ed with main keywords.",
     )
+    affiliation_constraint: str = Field(
+        default="",
+        description="Optional author affiliation/organization constraint (e.g., 'Japanese company', 'Google') checked via PDF header.",
+    )
     categories: tuple[str, ...] = Field(
         default=("cs.AI",),
         description="Target arXiv category codes.",
@@ -122,6 +126,10 @@ class PaperEvaluation(FrozenModel):
     relevance_score: int = Field(ge=1, le=10)
     novelty_score: int = Field(ge=1, le=10)
     rigor_score: int = Field(ge=1, le=10)
+    affiliations_summary: str = Field(
+        default="",
+        description="Short summary of author organizations/affiliations if known.",
+    )
     summary_ja: str = Field(default="", description="Optional summary in Japanese.")
     key_contributions: tuple[str, ...] = Field(default=())
     is_recommended: bool

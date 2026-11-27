@@ -724,3 +724,29 @@ def test_friendly_error_formatting_and_gui_display(tmp_path: Path) -> None:
             assert "上限" in err_msg
     finally:
         root.destroy()
+
+
+def test_affiliation_constraint_prompt_and_header_extraction() -> None:
+    from src.evaluator import _build_abstract_prompt, extract_first_page_header
+
+    plan = SearchQueryPlan(
+        original_query_ja="日本企業のフィジカルAIの論文",
+        intent_summary_en="Physical AI papers from Japanese companies",
+        keywords=("physical AI", "embodied AI"),
+        affiliation_constraint="Japanese company",
+        categories=("cs.AI", "cs.RO"),
+        arxiv_query='(cat:cs.AI OR cat:cs.RO) AND (all:"physical AI" OR all:"embodied AI")',
+    )
+    filtered = FilteredPaper(
+        paper=_sample_paper("2611.88888"),
+        metadata=PaperMetadata(),
+        decision=FilterDecision(passed=True, reasons=("Fast mode",)),
+    )
+    prompt = _build_abstract_prompt(
+        filtered,
+        plan,
+        header_text="Taro Yamada\nPreferred Networks, Inc., Tokyo, Japan",
+    )
+    assert "Japanese company" in prompt
+    assert "Preferred Networks, Inc." in prompt
+    assert extract_first_page_header(b"not-a-pdf") == ""
