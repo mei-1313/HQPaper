@@ -262,7 +262,7 @@ def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
     try:
         app = HQPaperApp(root)
         assert app.max_results_var.get() == str(DEFAULT_MAX_RESULTS)
-        assert DEFAULT_MAX_RESULTS == 5
+        assert DEFAULT_MAX_RESULTS == 3
         assert float(app.count_spinbox.cget("to")) == 10.0
         assert app.search_button.cget("text") == "検索を実行"
         assert app.download_button.cget("text") == "PDFを一括保存"
@@ -375,7 +375,7 @@ def test_estimate_run_cost_and_time_updates() -> None:
     try:
         app = HQPaperApp(root)
         assert app.query_var.get() == ""
-        assert "最大5件" in app.estimate_var.get()
+        assert "最大3件" in app.estimate_var.get()
         app.max_results_var.set("10")
         assert "最大10件" in app.estimate_var.get()
         app._result_queue.put(("progress", (42, "テスト進捗")))
