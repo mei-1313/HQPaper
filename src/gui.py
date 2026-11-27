@@ -588,7 +588,6 @@ class HQPaperApp:
         for idx, item in enumerate(sorted_papers, start=1):
             paper = item.filtered_paper.paper
             ev = item.evaluation
-            meta = item.filtered_paper.metadata
             decision = item.filtered_paper.decision
 
             badge = "[推奨] " if ev.is_recommended else "[参考] "
@@ -628,24 +627,10 @@ class HQPaperApp:
             self.result_text.insert(
                 tk.END, f"   通過理由: {', '.join(decision.reasons)}\n", "muted"
             )
-            if meta.code_urls:
-                self.result_text.insert(
-                    tk.END, f"   コード: {', '.join(meta.code_urls)}\n", "red"
-                )
 
             self.result_text.insert(tk.END, "\n   【日本語要約】\n", "black_bold")
             for line in ev.summary_ja.splitlines():
                 self.result_text.insert(tk.END, f"   {line}\n", "body")
-
-            if ev.key_contributions:
-                self.result_text.insert(tk.END, "\n   【主な貢献】\n", "black_bold")
-                for point in ev.key_contributions:
-                    self.result_text.insert(tk.END, f"   ・{point}\n", "body")
-
-            if item.deep_summary_ja:
-                self.result_text.insert(tk.END, "\n   【PDF全文 深掘りレビュー】\n", "red_bold")
-                for line in item.deep_summary_ja.splitlines():
-                    self.result_text.insert(tk.END, f"   {line}\n", "body")
 
             self.result_text.insert(tk.END, "\n" + "─" * 78 + "\n\n", "border")
 

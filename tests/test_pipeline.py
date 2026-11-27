@@ -273,6 +273,9 @@ def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
         assert "arXivページを開く" in content
         assert "ブラウザでPDFを開く" in content
         assert "テスト要約です。" in content
+        assert "コード:" not in content
+        assert "主な貢献" not in content
+        assert "深掘りレビュー" not in content
     finally:
         root.destroy()
 
