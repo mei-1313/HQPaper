@@ -103,7 +103,7 @@ def test_extract_code_urls_and_filter_conditions() -> None:
     assert not dec_c.is_cold_start_bypass
 
     # Condition A: Author h-index >= 10
-    p_old = _sample_paper(days_ago=60)
+    p_old = _sample_paper(days_ago=120)
     meta_a = PaperMetadata(
         author_metrics=(AuthorMetrics(name="Alice", h_index=15),),
     )
@@ -359,6 +359,25 @@ def test_extract_introduction_text() -> None:
 
     fallback = extract_introduction_text("No heading here.\nJust body text.", max_chars=15)
     assert fallback == "No heading here"
+
+
+def test_sanitize_categories_and_zero_pass_fallback() -> None:
+    from src.filter import apply_zero_pass_fallback
+    from src.query_builder import sanitize_categories
+
+    cats = sanitize_categories(("q-fin.TR", "invalid category!", "cs.LG", "q-fin.TR"), ("cs.AI",))
+    assert cats == ("q-fin.TR", "cs.LG")
+    assert sanitize_categories(("???",), ("cs.AI",)) == ("cs.AI",)
+
+    rejected = FilteredPaper(
+        paper=_sample_paper("2601.55555", days_ago=120),
+        metadata=PaperMetadata(),
+        decision=FilterDecision(passed=False, reasons=("Did not meet quantitative thresholds",)),
+    )
+    rescued = apply_zero_pass_fallback((rejected,))
+    assert len(rescued) == 1
+    assert rescued[0].decision.passed is True
+    assert rescued[0].decision.is_cold_start_bypass is True
 
 
 def test_estimate_run_cost_and_time_updates() -> None:

@@ -47,10 +47,11 @@ def collect_arxiv_papers(
     max_results: int = 20,
     request_interval_seconds: float = 2.0,
 ) -> tuple[RawPaper, ...]:
-    """Query arXiv API with a polite delay between requests."""
+    """Query arXiv API with a polite delay, falling back to keyword-only search if empty."""
+    interval = max(request_interval_seconds, 1.5)
     client = arxiv.Client(
         page_size=min(max_results, 50),
-        delay_seconds=max(request_interval_seconds, 1.5),
+        delay_seconds=interval,
         num_retries=3,
     )
     search = arxiv.Search(
@@ -59,4 +60,21 @@ def collect_arxiv_papers(
         sort_by=arxiv.SortCriterion.SubmittedDate,
         sort_order=arxiv.SortOrder.Descending,
     )
-    return tuple(_to_raw_paper(res) for res in client.results(search))
+    results = tuple(_to_raw_paper(res) for res in client.results(search))
+    if results or not plan.keywords:
+        return results
+
+    # Fallback: search across all arXiv categories using keywords only
+    kw_terms = tuple(
+        f'all:"{k.strip()}"' if " " in k.strip() else f"all:{k.strip()}"
+        for k in plan.keywords
+        if k.strip()
+    )
+    kw_only_query = " OR ".join(kw_terms)
+    fallback_search = arxiv.Search(
+        query=kw_only_query,
+        max_results=max_results,
+        sort_by=arxiv.SortCriterion.SubmittedDate,
+        sort_order=arxiv.SortOrder.Descending,
+    )
+    return tuple(_to_raw_paper(res) for res in client.results(fallback_search))

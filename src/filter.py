@@ -82,9 +82,9 @@ def evaluate_filter_rules(
     if reasons:
         return FilterDecision(passed=True, reasons=tuple(reasons), is_cold_start_bypass=False)
 
-    # Cold-start bypass for brand-new preprints not yet indexed by S2/OpenAlex
+    # Cold-start bypass for recent preprints not yet indexed or cited
     is_unindexed = metadata.citation_count == 0 and len(metadata.author_metrics) == 0
-    if config.allow_cold_start_bypass and age_days <= 14 and is_unindexed:
+    if config.allow_cold_start_bypass and age_days <= 60 and is_unindexed:
         return FilterDecision(
             passed=True,
             reasons=("Cold-start bypass: recent preprint awaiting indexing",),
@@ -95,6 +95,26 @@ def evaluate_filter_rules(
         passed=False,
         reasons=("Did not meet quantitative thresholds",),
         is_cold_start_bypass=False,
+    )
+
+
+def apply_zero_pass_fallback(
+    filtered_papers: tuple[FilteredPaper, ...],
+) -> tuple[FilteredPaper, ...]:
+    """Pure function ensuring Stage 3 runs even when strict quantitative filters reject all items."""
+    if not filtered_papers or any(item.decision.passed for item in filtered_papers):
+        return filtered_papers
+    return tuple(
+        item.model_copy(
+            update={
+                "decision": FilterDecision(
+                    passed=True,
+                    reasons=("Fallback: passed to Stage 3 (no strict threshold match)",),
+                    is_cold_start_bypass=True,
+                )
+            }
+        )
+        for item in filtered_papers
     )
 
 
@@ -210,4 +230,4 @@ async def enrich_and_filter_papers(
         decision = evaluate_filter_rules(paper, merged, config)
         results.append(FilteredPaper(paper=paper, metadata=merged, decision=decision))
 
-    return tuple(results)
+    return apply_zero_pass_fallback(tuple(results))
