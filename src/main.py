@@ -15,6 +15,7 @@ from src.collector import (
     collect_existing_arxiv_ids_in_dir,
     collect_openalex_papers,
     exclude_seen_papers,
+    filter_accessible_pdf_papers,
 )
 from src.config import load_config, load_secrets
 from src.evaluator import evaluate_papers
@@ -108,6 +109,12 @@ async def run_pipeline(
             config.request_interval_seconds,
         )
     candidate_papers = exclude_seen_papers(raw_papers, excluded_ids)
+
+    _check_cancelled()
+    _notify(20, f"PDF のアクセス可否を確認中 ({len(candidate_papers)}件)...")
+    candidate_papers = await filter_accessible_pdf_papers(
+        candidate_papers, cancel_event=cancel_event
+    )
 
     # Stage 2: Quantitative metadata enrichment and filtering (skipped in fast_mode)
     _check_cancelled()

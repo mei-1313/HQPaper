@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 import arxiv
+import httpx
 import pyalex
 
 from src.models import RawPaper, SearchQueryPlan
@@ -211,3 +214,42 @@ def collect_openalex_papers(
 
     works = query.sort(publication_date="desc").get(per_page=min(max_results, 25))
     return tuple(_openalex_work_to_raw_paper(w) for w in works)
+
+
+def check_pdf_accessible_sync(pdf_url: str) -> bool:
+    """Return True if pdf_url responds with 2xx and appears to serve a downloadable PDF."""
+    if not pdf_url:
+        return False
+    try:
+        with httpx.Client(timeout=8.0, follow_redirects=True) as client:
+            resp = client.head(pdf_url)
+            if resp.status_code == 405:
+                resp = client.get(pdf_url, headers={"Range": "bytes=0-0"})
+            if not (200 <= resp.status_code < 300):
+                return False
+            content_type = resp.headers.get("content-type", "").lower()
+            if "text/html" in content_type:
+                return False
+            return True
+    except Exception:
+        return False
+
+
+async def filter_accessible_pdf_papers(
+    papers: tuple[RawPaper, ...],
+    cancel_event: threading.Event | None = None,
+) -> tuple[RawPaper, ...]:
+    """Filter candidate papers to those whose PDF URL is directly downloadable."""
+    if not papers:
+        return ()
+    sem = asyncio.Semaphore(3)
+
+    async def _check_one(paper: RawPaper) -> RawPaper | None:
+        if cancel_event is not None and cancel_event.is_set():
+            return None
+        async with sem:
+            ok = await asyncio.to_thread(check_pdf_accessible_sync, paper.pdf_url)
+            return paper if ok else None
+
+    checked = await asyncio.gather(*(_check_one(p) for p in papers))
+    return tuple(p for p in checked if p is not None)

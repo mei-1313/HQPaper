@@ -223,6 +223,7 @@ async def test_run_pipeline_end_to_end_mocked(tmp_path: Path) -> None:
     with (
         patch("src.main.build_query_plan", return_value=plan),
         patch("src.main.collect_arxiv_papers", return_value=(paper,)),
+        patch("src.main.filter_accessible_pdf_papers", side_effect=lambda p, **_: p),
         patch("src.main.enrich_and_filter_papers", return_value=(filtered,)),
         patch("src.main.evaluate_papers", return_value=(evaluated,)),
     ):
@@ -512,6 +513,7 @@ async def test_run_pipeline_excludes_low_relevance_papers(tmp_path: Path) -> Non
     with (
         patch("src.main.build_query_plan", return_value=plan),
         patch("src.main.collect_arxiv_papers", return_value=(p_rel, p_irrel)),
+        patch("src.main.filter_accessible_pdf_papers", side_effect=lambda p, **_: p),
         patch("src.main.evaluate_papers", return_value=(ev_rel, ev_irrel)),
     ):
         _, results = await run_pipeline(
@@ -782,3 +784,29 @@ def test_openalex_work_conversion_and_inverted_index() -> None:
     assert paper.arxiv_id == "2611.17638"
     assert paper.affiliations == ("Sony Group Corporation",)
     assert paper.abstract == "Physical AI for robotics."
+
+
+@pytest.mark.asyncio
+async def test_filter_accessible_pdf_papers_excludes_blocked() -> None:
+    from src.collector import check_pdf_accessible_sync, filter_accessible_pdf_papers
+
+    p_ok = _sample_paper("2611.00001")
+    p_blocked = _sample_paper("2611.00002")
+
+    def fake_check(url: str) -> bool:
+        return "2611.00001" in url
+
+    with patch("src.collector.check_pdf_accessible_sync", side_effect=fake_check):
+        kept = await filter_accessible_pdf_papers((p_ok, p_blocked))
+    assert [p.arxiv_id for p in kept] == ["2611.00001"]
+
+    resp_403 = MagicMock(status_code=403, headers={"content-type": "text/html"})
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value.head.return_value = resp_403
+    with patch("src.collector.httpx.Client", return_value=mock_client):
+        assert check_pdf_accessible_sync("https://example.com/blocked.pdf") is False
+
+    resp_200 = MagicMock(status_code=200, headers={"content-type": "application/pdf"})
+    mock_client.__enter__.return_value.head.return_value = resp_200
+    with patch("src.collector.httpx.Client", return_value=mock_client):
+        assert check_pdf_accessible_sync("https://arxiv.org/pdf/2611.17638") is True
