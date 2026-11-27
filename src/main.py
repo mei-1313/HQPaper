@@ -26,6 +26,7 @@ async def run_pipeline(
     use_cache: bool = True,
     save_report: bool = True,
     progress_callback: Callable[[int, str], None] | None = None,
+    top_k: int | None = None,
 ) -> tuple[Path | None, tuple[EvaluatedPaper, ...]]:
     """Execute the full 3-stage pipeline and return the report path and results."""
     if not secrets.gemini_api_key:
@@ -90,9 +91,23 @@ async def run_pipeline(
     for item in evaluated_papers:
         save_evaluated_paper(config.paths.db_path, item)
 
+    sorted_results = tuple(
+        sorted(
+            evaluated_papers,
+            key=lambda e: (
+                e.evaluation.is_recommended,
+                e.evaluation.relevance_score,
+                e.evaluation.novelty_score,
+                e.evaluation.rigor_score,
+            ),
+            reverse=True,
+        )
+    )
+    selected_results = sorted_results[:top_k] if top_k is not None else sorted_results
+
     if not save_report:
         _notify(100, "完了")
-        return None, evaluated_papers
+        return None, selected_results
 
     now = datetime.now(timezone.utc)
     markdown = render_markdown_report(

@@ -37,12 +37,18 @@ FLASH_LITE_INPUT_PRICE_PER_M = 0.30
 FLASH_LITE_OUTPUT_PRICE_PER_M = 2.50
 
 
+def compute_candidate_fetch_count(target_count: int) -> int:
+    """Pure function determining how many arXiv candidates to fetch for top-K selection."""
+    return min(max(target_count, 1) * 3, 20)
+
+
 def estimate_run_cost_and_time(
-    max_results: int,
+    target_count: int,
     config: AppConfig,
 ) -> str:
-    """Pure function estimating execution time and Gemini API cost for a given search count."""
-    n = max(1, min(max_results, 10))
+    """Pure function estimating execution time and Gemini API cost for top-K search."""
+    k = max(1, min(target_count, 10))
+    n = compute_candidate_fetch_count(k)
     interval = max(config.request_interval_seconds, 1.5)
     mode = config.evaluation.review_mode
     review_count = (
@@ -92,7 +98,7 @@ def estimate_run_cost_and_time(
     jpy_max = max(1, round(usd_max * USD_TO_JPY))
 
     return (
-        f"目安（最大{n}件 / {mode}）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
+        f"目安（上位{k}件表示 / 候補{n}件調査）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
         f"Gemini API料金 約${usd_min:.3f}〜${usd_max:.3f}（約{jpy_min}〜{jpy_max}円 / Paid Tier換算・Free Tierは無料）"
     )
 
@@ -480,21 +486,22 @@ class HQPaperApp:
             return
 
         try:
-            max_results = int(self.max_results_var.get())
-            if max_results < 1 or max_results > 10:
+            target_count = int(self.max_results_var.get())
+            if target_count < 1 or target_count > 10:
                 raise ValueError
         except ValueError:
             messagebox.showwarning("入力エラー", "検索数は 1〜10 の整数で指定してください。")
             return
 
+        fetch_count = compute_candidate_fetch_count(target_count)
         self._is_running = True
         self.search_button.configure(state=tk.DISABLED, text="検索中...")
         self.download_button.configure(state=tk.DISABLED)
         self.progress_var.set(0)
-        self.status_var.set("実行中 (0%): 検索を開始しています...")
+        self.status_var.set(f"実行中 (0%): 候補{fetch_count}件の検索を開始しています...")
         self._set_plain_message("論文を収集・評価しています。完了までしばらくお待ちください...\n", "muted")
 
-        config = load_config(self.config_path).model_copy(update={"max_results": max_results})
+        config = load_config(self.config_path).model_copy(update={"max_results": fetch_count})
         self.config = config
         secrets = load_secrets(self.env_path)
         use_cache = not self.no_cache_var.get()
@@ -512,6 +519,7 @@ class HQPaperApp:
                         use_cache=use_cache,
                         save_report=False,
                         progress_callback=on_progress,
+                        top_k=target_count,
                     )
                 )
                 self._result_queue.put(("search_success", evaluated))

@@ -387,10 +387,10 @@ def test_estimate_run_cost_and_time_updates() -> None:
     cfg = AppConfig()
     est_5 = estimate_run_cost_and_time(5, cfg)
     est_1 = estimate_run_cost_and_time(1, cfg)
-    assert "最大5件" in est_5
+    assert "上位5件表示 / 候補15件調査" in est_5
     assert "所要時間" in est_5
     assert "Gemini API料金" in est_5
-    assert "最大1件" in est_1
+    assert "上位1件表示 / 候補3件調査" in est_1
     assert est_5 != est_1
 
     root = tk.Tk()
@@ -399,9 +399,9 @@ def test_estimate_run_cost_and_time_updates() -> None:
         app = HQPaperApp(root)
         assert app.query_var.get() == ""
         assert app.export_dir_button.cget("text") == "保存フォルダ設定"
-        assert "最大3件" in app.estimate_var.get()
+        assert "上位3件表示 / 候補9件調査" in app.estimate_var.get()
         app.max_results_var.set("10")
-        assert "最大10件" in app.estimate_var.get()
+        assert "上位10件表示 / 候補20件調査" in app.estimate_var.get()
         app._result_queue.put(("progress", (42, "テスト進捗")))
         app.root.update()
         assert app.progress_var.get() == 0
