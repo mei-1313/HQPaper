@@ -17,9 +17,18 @@ from src.models import (
     EvaluatedPaper,
     EvaluationConfig,
     FilteredPaper,
+    FrozenModel,
     PaperEvaluation,
     SearchQueryPlan,
 )
+from pydantic import Field
+
+
+class _CompactEvaluation(FrozenModel):
+    relevance_score: int = Field(ge=1, le=10)
+    novelty_score: int = Field(ge=1, le=10)
+    rigor_score: int = Field(ge=1, le=10)
+    is_recommended: bool
 
 
 def _build_abstract_prompt(item: FilteredPaper, plan: SearchQueryPlan) -> str:
@@ -38,8 +47,7 @@ def _build_abstract_prompt(item: FilteredPaper, plan: SearchQueryPlan) -> str:
         "- Check for appropriate hedging (e.g., 'suggest', 'indicate' rather than unsupported overclaims like 'proves').\n"
         "- Penalize subjective hype or vague quantifiers (e.g., 'very', 'dramatically', 'a lot of') lacking quantitative backing.\n"
         "- Check logical clarity, precise terminology, and whether claims match the stated evidence.\n\n"
-        "Provide a concise 3-line summary in Japanese (`summary_ja`) covering "
-        "problem, proposed method, and key results, plus key contributions."
+        "Return only the numeric scores and `is_recommended` boolean."
     )
 
 
@@ -56,11 +64,17 @@ def _evaluate_abstract_sync(
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
-            response_schema=PaperEvaluation,
+            response_schema=_CompactEvaluation,
             temperature=0.2,
         ),
     )
-    return PaperEvaluation.model_validate_json(response.text)
+    compact = _CompactEvaluation.model_validate_json(response.text)
+    return PaperEvaluation(
+        relevance_score=compact.relevance_score,
+        novelty_score=compact.novelty_score,
+        rigor_score=compact.rigor_score,
+        is_recommended=compact.is_recommended,
+    )
 
 
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1.5, min=2, max=10))

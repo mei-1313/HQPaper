@@ -67,8 +67,8 @@ def estimate_run_cost_and_time(
     # Token & cost estimate (Gemini 3.5 Flash-Lite Paid Tier)
     in_min = 150 + n * 350
     in_max = 200 + n * 500
-    out_min = 100 + n * 250
-    out_max = 150 + n * 350
+    out_min = 80 + n * 40
+    out_max = 120 + n * 80
 
     if mode == "introduction_only":
         in_min += review_count * 1500
@@ -627,10 +627,6 @@ class HQPaperApp:
             self.result_text.insert(
                 tk.END, f"   通過理由: {', '.join(decision.reasons)}\n", "muted"
             )
-
-            self.result_text.insert(tk.END, "\n   【日本語要約】\n", "black_bold")
-            for line in ev.summary_ja.splitlines():
-                self.result_text.insert(tk.END, f"   {line}\n", "body")
 
             self.result_text.insert(tk.END, "\n" + "─" * 78 + "\n\n", "border")
 

@@ -40,9 +40,9 @@ filter:
   allow_cold_start_bypass: true
 
 evaluation:
-  review_mode: "introduction_only"
+  review_mode: "abstract_only"
   min_relevance_for_pdf: 7
-  max_pdf_reviews: 3
+  max_pdf_reviews: 0
 
 paths:
   db_path: "data/papers.db"

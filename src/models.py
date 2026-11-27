@@ -116,7 +116,7 @@ class PaperEvaluation(FrozenModel):
     relevance_score: int = Field(ge=1, le=10)
     novelty_score: int = Field(ge=1, le=10)
     rigor_score: int = Field(ge=1, le=10)
-    summary_ja: str = Field(description="3-line summary in Japanese.")
+    summary_ja: str = Field(default="", description="Optional summary in Japanese.")
     key_contributions: tuple[str, ...] = Field(default=())
     is_recommended: bool
 
