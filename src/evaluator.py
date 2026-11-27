@@ -29,7 +29,11 @@ def _build_abstract_prompt(item: FilteredPaper, plan: SearchQueryPlan) -> str:
         f"Authors: {', '.join(paper.authors)}\n"
         f"Quantitative filter notes: {reasons}\n"
         f"Abstract:\n{paper.abstract}\n\n"
-        "Evaluate relevance to the user's request, novelty, and methodological rigor (1-10). "
+        "Evaluate relevance to the user's request, novelty, and methodological rigor (1-10).\n"
+        "When scoring `rigor_score`, also assess academic writing quality and objectivity:\n"
+        "- Check for appropriate hedging (e.g., 'suggest', 'indicate' rather than unsupported overclaims like 'proves').\n"
+        "- Penalize subjective hype or vague quantifiers (e.g., 'very', 'dramatically', 'a lot of') lacking quantitative backing.\n"
+        "- Check logical clarity, precise terminology, and whether claims match the stated evidence.\n\n"
         "Provide a concise 3-line summary in Japanese (`summary_ja`) covering "
         "problem, proposed method, and key results, plus key contributions."
     )
@@ -83,7 +87,7 @@ def _deep_review_pdf_sync(
         "1. 解決しようとしている課題と既存手法の限界\n"
         "2. 提案手法のアーキテクチャ・数式・アルゴリズムの要点\n"
         "3. 実験設定・評価指標・ベースラインとの比較結果\n"
-        "4. 限界点・注意点（再現性や前提条件など）\n"
+        "4. 限界点・注意点（再現性・前提条件・学術的記述の厳密性：根拠を上回る過剰な断定や主観的誇張、曖昧な時間/頻度表現の有無を含む）\n"
         "5. 実務・研究への応用可能性"
     )
     response = client.models.generate_content(

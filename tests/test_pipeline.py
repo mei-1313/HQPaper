@@ -311,3 +311,24 @@ def test_env_merge_and_settings_dialog(tmp_path: Path) -> None:
         win.destroy()
     finally:
         root.destroy()
+
+
+def test_evaluator_prompt_includes_academic_style_criteria() -> None:
+    from src.evaluator import _build_abstract_prompt
+
+    plan = SearchQueryPlan(
+        original_query_ja="フィジカルAIに関する論文",
+        intent_summary_en="Physical AI",
+        keywords=("physical AI",),
+        categories=("cs.AI",),
+        arxiv_query='(cat:cs.AI) AND (all:"physical AI")',
+    )
+    filtered = FilteredPaper(
+        paper=_sample_paper("2601.33333"),
+        metadata=PaperMetadata(),
+        decision=FilterDecision(passed=True, reasons=("Cold-start bypass",)),
+    )
+    prompt = _build_abstract_prompt(filtered, plan)
+    assert "hedging" in prompt
+    assert "rigor_score" in prompt
+    assert "subjective hype" in prompt
