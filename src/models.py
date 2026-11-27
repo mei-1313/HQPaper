@@ -30,6 +30,7 @@ class FilterConfig(FrozenModel):
 class EvaluationConfig(FrozenModel):
     review_mode: Literal["abstract_only", "introduction_only", "full_pdf"] = "introduction_only"
     min_relevance_for_pdf: int = 7
+    min_relevance_to_show: int = 6
     max_pdf_reviews: int = 3
 
 
@@ -66,6 +67,10 @@ class SearchQueryPlan(FrozenModel):
     )
     keywords: tuple[str, ...] = Field(
         description="English technical keywords and synonyms for arXiv search."
+    )
+    constraint_keywords: tuple[str, ...] = Field(
+        default=(),
+        description="Required constraint keywords (e.g., region, specific market, target entity) AND-ed with main keywords.",
     )
     categories: tuple[str, ...] = Field(
         default=("cs.AI",),

@@ -84,13 +84,10 @@ def collect_arxiv_papers(
     if results or not plan.keywords:
         return results
 
-    # Fallback: search across all arXiv categories using keywords only
-    kw_terms = tuple(
-        f'all:"{k.strip()}"' if " " in k.strip() else f"all:{k.strip()}"
-        for k in plan.keywords
-        if k.strip()
-    )
-    kw_only_query = " OR ".join(kw_terms)
+    # Fallback: drop category filter while preserving AND constraints if present
+    from src.query_builder import build_arxiv_query_string
+
+    kw_only_query = build_arxiv_query_string((), plan.keywords, plan.constraint_keywords)
     fallback_search = arxiv.Search(
         query=kw_only_query,
         max_results=max_results,

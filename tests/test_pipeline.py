@@ -53,6 +53,13 @@ def test_build_arxiv_query_string() -> None:
     q = build_arxiv_query_string(("cs.AI", "cs.RO"), ("physical AI", "robotics"))
     assert q == '(cat:cs.AI OR cat:cs.RO) AND (all:"physical AI" OR all:robotics)'
 
+    q_const = build_arxiv_query_string(
+        ("q-fin.TR",),
+        ("candlestick", "technical analysis"),
+        ("Japan", "Japanese stock market"),
+    )
+    assert q_const == '(cat:q-fin.TR) AND (all:candlestick OR all:"technical analysis") AND (all:Japan OR all:"Japanese stock market")'
+
 
 def test_build_query_plan_with_mock_gemini() -> None:
     mock_response = MagicMock()
@@ -447,3 +454,73 @@ def test_collect_existing_arxiv_ids_in_dir(tmp_path: Path) -> None:
 
     ids = collect_existing_arxiv_ids_in_dir(tmp_path)
     assert ids == frozenset({"2611.30584", "2501.12345"})
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_excludes_low_relevance_papers(tmp_path: Path) -> None:
+    cfg = AppConfig(
+        request_interval_seconds=0.0,
+        paths=PathsConfig(
+            db_path=str(tmp_path / "papers.db"),
+            pdf_dir=str(tmp_path / "pdfs"),
+            report_dir=str(tmp_path / "reports"),
+        ),
+        evaluation=EvaluationConfig(
+            review_mode="abstract_only",
+            min_relevance_to_show=6,
+            max_pdf_reviews=0,
+        ),
+    )
+    secrets = EnvSecrets(gemini_api_key="dummy-key")
+    plan = SearchQueryPlan(
+        original_query_ja="日本株式市場でのローソク足分析",
+        intent_summary_en="Candlestick analysis in Japanese stock market",
+        keywords=("candlestick",),
+        constraint_keywords=("Japan",),
+        categories=("q-fin.TR",),
+        arxiv_query='(cat:q-fin.TR) AND (all:candlestick) AND (all:Japan)',
+    )
+    p_rel = _sample_paper("2611.00001")
+    p_irrel = _sample_paper("2611.00002")
+    ev_rel = EvaluatedPaper(
+        filtered_paper=FilteredPaper(
+            paper=p_rel,
+            metadata=PaperMetadata(),
+            decision=FilterDecision(passed=True, reasons=("Fast mode",)),
+        ),
+        evaluation=PaperEvaluation(
+            relevance_score=8,
+            novelty_score=7,
+            rigor_score=7,
+            is_recommended=True,
+        ),
+    )
+    ev_irrel = EvaluatedPaper(
+        filtered_paper=FilteredPaper(
+            paper=p_irrel,
+            metadata=PaperMetadata(),
+            decision=FilterDecision(passed=True, reasons=("Fast mode",)),
+        ),
+        evaluation=PaperEvaluation(
+            relevance_score=3,
+            novelty_score=8,
+            rigor_score=8,
+            is_recommended=False,
+        ),
+    )
+
+    with (
+        patch("src.main.build_query_plan", return_value=plan),
+        patch("src.main.collect_arxiv_papers", return_value=(p_rel, p_irrel)),
+        patch("src.main.evaluate_papers", return_value=(ev_rel, ev_irrel)),
+    ):
+        _, results = await run_pipeline(
+            "日本株式市場でのローソク足分析",
+            cfg,
+            secrets,
+            save_report=False,
+            top_k=3,
+            fast_mode=True,
+        )
+
+    assert [r.filtered_paper.paper.arxiv_id for r in results] == ["2611.00001"]

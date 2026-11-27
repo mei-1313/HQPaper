@@ -118,9 +118,13 @@ async def run_pipeline(
     for item in evaluated_papers:
         save_evaluated_paper(config.paths.db_path, item)
 
+    min_rel = config.evaluation.min_relevance_to_show
+    relevant_results = tuple(
+        e for e in evaluated_papers if e.evaluation.relevance_score >= min_rel
+    )
     sorted_results = tuple(
         sorted(
-            evaluated_papers,
+            relevant_results,
             key=lambda e: (
                 e.evaluation.is_recommended,
                 e.evaluation.relevance_score,
