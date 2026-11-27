@@ -367,24 +367,30 @@ class HQPaperApp:
         ).pack(side=tk.LEFT)
 
         self.max_results_var = tk.StringVar(value=str(DEFAULT_MAX_RESULTS))
-        self.count_menu = ctk.CTkOptionMenu(
+        count_border = ctk.CTkFrame(
             action_row,
+            fg_color=COLOR_BLACK,
+            corner_radius=0,
+        )
+        count_border.pack(side=tk.LEFT, padx=(8, 16))
+        self.count_menu = ctk.CTkOptionMenu(
+            count_border,
             values=[str(i) for i in range(1, 11)],
             variable=self.max_results_var,
             font=self._font(16, bold=True),
             fg_color=COLOR_WHITE,
-            button_color=COLOR_BLACK,
-            button_hover_color="#333333",
+            button_color="#E5E5E5",
+            button_hover_color="#D0D0D0",
             text_color=COLOR_BLACK,
             dropdown_fg_color=COLOR_WHITE,
             dropdown_text_color=COLOR_BLACK,
             dropdown_hover_color=COLOR_SURFACE,
             dropdown_font=self._font(15),
             width=82,
-            height=40,
+            height=38,
             corner_radius=0,
         )
-        self.count_menu.pack(side=tk.LEFT, padx=(8, 16))
+        self.count_menu.pack(padx=1, pady=1)
 
         self.skip_saved_var = tk.BooleanVar(value=True)
         self.skip_saved_check = ctk.CTkCheckBox(
