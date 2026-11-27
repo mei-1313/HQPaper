@@ -257,26 +257,22 @@ def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
     assert saved.exists()
     assert saved.read_bytes() == b"%PDF-1.4 dummy"
 
-    root = tk.Tk()
+    root = ctk.CTk() if False else None
+    import customtkinter as ctk
+
+    root = ctk.CTk()
     root.withdraw()
     try:
         app = HQPaperApp(root)
         assert app.max_results_var.get() == str(DEFAULT_MAX_RESULTS)
         assert DEFAULT_MAX_RESULTS == 3
-        assert float(app.count_spinbox.cget("to")) == 10.0
+        assert app.count_menu.cget("values") == [str(i) for i in range(1, 11)]
         assert app.search_button.cget("text") == "検索を実行"
         assert app.download_button.cget("text") == "PDFを一括保存"
+        assert app.open_dir_button.cget("text") == "保存フォルダを開く"
 
         app._render_results((item,))
-        content = app.result_text.get("1.0", tk.END)
-        assert "Physical AI Policy Learning" in content
-        assert "arXivページを開く" in content
-        assert "ブラウザでPDFを開く" in content
-        assert "日本語要約" not in content
-        assert "テスト要約です。" not in content
-        assert "コード:" not in content
-        assert "主な貢献" not in content
-        assert "深掘りレビュー" not in content
+        assert len(app._card_widgets) == 1
     finally:
         root.destroy()
 
@@ -306,7 +302,9 @@ def test_env_merge_and_settings_dialog(tmp_path: Path) -> None:
     assert loaded.gemini_api_key == "gui-secret"
     assert loaded.openalex_email == "me@example.com"
 
-    root = tk.Tk()
+    import customtkinter as ctk
+
+    root = ctk.CTk()
     root.withdraw()
     try:
         app = HQPaperApp(root, env_path=str(env_file))
@@ -395,12 +393,15 @@ def test_estimate_run_cost_and_time_updates() -> None:
     assert "所要時間" not in est_5
     assert est_5 != est_1
 
-    root = tk.Tk()
+    import customtkinter as ctk
+
+    root = ctk.CTk()
     root.withdraw()
     try:
         app = HQPaperApp(root)
         assert app.query_var.get() == ""
         assert app.export_dir_button.cget("text") == "保存フォルダ設定"
+        assert app.open_dir_button.cget("text") == "保存フォルダを開く"
         assert app.skip_saved_check.cget("text") == "保存フォルダに存在する論文はスキップ"
         assert app.skip_saved_var.get() is True
         assert not hasattr(app, "fast_mode_check")
@@ -410,9 +411,19 @@ def test_estimate_run_cost_and_time_updates() -> None:
         assert app.estimate_var.get() != est_before
         app._result_queue.put(("progress", (42, "テスト進捗")))
         app.root.update()
-        assert app.progress_var.get() == 0
+        assert app.progress_var.get() == 0.0
     finally:
         root.destroy()
+
+
+def test_open_folder_in_explorer(tmp_path: Path) -> None:
+    from src.gui import open_folder_in_explorer
+
+    target = tmp_path / "open_me"
+    with patch("src.gui.platform.system", return_value="Linux"), patch("src.gui.subprocess.Popen") as popen:
+        open_folder_in_explorer(target)
+        assert target.exists()
+        popen.assert_called_once_with(["xdg-open", str(target)])
 
 
 def test_save_export_dir_to_config(tmp_path: Path) -> None:

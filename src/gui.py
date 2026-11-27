@@ -1,19 +1,22 @@
-"""Desktop GUI application for HQPaper (White, Red, and Black theme)."""
+"""Rich Desktop GUI application for HQPaper using CustomTkinter (White, Red, and Black theme)."""
 
 from __future__ import annotations
 
 import asyncio
 import os
+import platform
 import queue
 import re
 import shutil
+import subprocess
 import threading
 import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox
 
+import customtkinter as ctk
 import httpx
 import yaml
 
@@ -23,7 +26,8 @@ from src.models import AppConfig, EvaluatedPaper
 
 # Color palette: White base, Black text/frames, Red primary accents
 COLOR_BG = "#FFFFFF"
-COLOR_SURFACE = "#F8F8F8"
+COLOR_SURFACE = "#F7F7F9"
+COLOR_CARD = "#FFFFFF"
 COLOR_BLACK = "#111111"
 COLOR_MUTED = "#555555"
 COLOR_BORDER = "#DCDCDC"
@@ -56,7 +60,6 @@ def estimate_run_cost_and_time(
         0 if mode == "abstract_only" else min(n, max(config.evaluation.max_pdf_reviews, 0))
     )
 
-    # Time estimate in seconds (Stage 0-1 + Stage 2 [unless fast_mode] + 2-parallel Stage 3)
     stage2_min = 0 if fast_mode else n * (interval + 1.0)
     stage2_max = 0 if fast_mode else n * (interval + 2.5)
     eval_batches = (n + 1) // 2
@@ -75,7 +78,6 @@ def estimate_run_cost_and_time(
         mins, rem = divmod(sec, 60)
         return f"{mins}分{rem}秒" if rem else f"{mins}分"
 
-    # Token & cost estimate (Gemini 3.5 Flash-Lite Paid Tier)
     in_min = 150 + n * 350
     in_max = 200 + n * 500
     out_min = 80 + n * 40
@@ -163,6 +165,18 @@ def save_export_dir_to_config(config_path: Path, export_dir: str) -> None:
     )
 
 
+def open_folder_in_explorer(folder: Path) -> None:
+    """Open the given folder in the OS file explorer."""
+    folder.mkdir(parents=True, exist_ok=True)
+    system = platform.system()
+    if system == "Windows":
+        os.startfile(str(folder))  # type: ignore[attr-defined]
+    elif system == "Darwin":
+        subprocess.Popen(["open", str(folder)])
+    else:
+        subprocess.Popen(["xdg-open", str(folder)])
+
+
 def download_paper_pdf(
     item: EvaluatedPaper,
     dest_dir: Path,
@@ -189,11 +203,11 @@ def download_paper_pdf(
 
 
 class HQPaperApp:
-    """Tkinter desktop GUI for searching, evaluating, and downloading arXiv PDFs."""
+    """Rich CustomTkinter desktop GUI for searching, evaluating, and downloading arXiv PDFs."""
 
     def __init__(
         self,
-        root: tk.Tk,
+        root: ctk.CTk,
         config_path: str = "config.yaml",
         env_path: str = ".env",
     ) -> None:
@@ -206,277 +220,342 @@ class HQPaperApp:
         self._evaluated_papers: tuple[EvaluatedPaper, ...] = ()
         self._export_dir: str = self.config.paths.export_dir
         self._is_running = False
-        self._link_counter = 0
+        self._card_widgets: list[ctk.CTkFrame] = []
 
         self._configure_window()
         self._build_ui()
         self.root.after(150, self._poll_queue)
 
     def _configure_window(self) -> None:
+        ctk.set_appearance_mode("light")
         self.root.title("HQPaper - Gemini arXiv Curator")
-        self.root.geometry("960x760")
-        self.root.minsize(780, 600)
-        self.root.configure(bg=COLOR_BG)
+        self.root.geometry("1000x780")
+        self.root.minsize(820, 640)
+        self.root.configure(fg_color=COLOR_BG)
 
     def _build_ui(self) -> None:
         # Header
-        header = tk.Frame(self.root, bg=COLOR_BG, padx=24, pady=16)
-        header.pack(fill=tk.X)
+        header = ctk.CTkFrame(self.root, fg_color=COLOR_BG, corner_radius=0)
+        header.pack(fill=tk.X, padx=24, pady=(16, 10))
 
-        title_row = tk.Frame(header, bg=COLOR_BG)
+        title_row = ctk.CTkFrame(header, fg_color=COLOR_BG, corner_radius=0)
         title_row.pack(fill=tk.X)
-        tk.Label(
+
+        ctk.CTkLabel(
             title_row,
             text="HQPaper",
-            font=("Sans", 20, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_BG,
+            font=("Sans", 24, "bold"),
+            text_color=COLOR_BLACK,
         ).pack(side=tk.LEFT)
-        tk.Label(
+        ctk.CTkLabel(
             title_row,
             text="  |  Gemini-Powered arXiv Curator",
-            font=("Sans", 11),
-            fg=COLOR_MUTED,
-            bg=COLOR_BG,
+            font=("Sans", 12),
+            text_color=COLOR_MUTED,
         ).pack(side=tk.LEFT, pady=(6, 0))
 
-        self.settings_button = tk.Button(
+        self.settings_button = ctk.CTkButton(
             title_row,
             text="APIキー設定",
             command=self.open_settings_window,
-            font=("Sans", 10, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_WHITE,
-            activebackground=COLOR_SURFACE,
-            activeforeground=COLOR_BLACK,
-            relief=tk.SOLID,
-            bd=1,
-            padx=12,
-            pady=5,
-            cursor="hand2",
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_WHITE,
+            hover_color=COLOR_SURFACE,
+            text_color=COLOR_BLACK,
+            border_width=1,
+            border_color=COLOR_BLACK,
+            corner_radius=8,
+            height=32,
+            width=110,
         )
         self.settings_button.pack(side=tk.RIGHT)
 
-        self.export_dir_button = tk.Button(
+        self.export_dir_button = ctk.CTkButton(
             title_row,
             text="保存フォルダ設定",
             command=self.select_export_dir,
-            font=("Sans", 10, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_WHITE,
-            activebackground=COLOR_SURFACE,
-            activeforeground=COLOR_BLACK,
-            relief=tk.SOLID,
-            bd=1,
-            padx=12,
-            pady=5,
-            cursor="hand2",
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_WHITE,
+            hover_color=COLOR_SURFACE,
+            text_color=COLOR_BLACK,
+            border_width=1,
+            border_color=COLOR_BLACK,
+            corner_radius=8,
+            height=32,
+            width=130,
         )
         self.export_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
 
+        self.open_dir_button = ctk.CTkButton(
+            title_row,
+            text="保存フォルダを開く",
+            command=self.open_export_dir,
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_WHITE,
+            hover_color=COLOR_SURFACE,
+            text_color=COLOR_RED,
+            border_width=1,
+            border_color=COLOR_RED,
+            corner_radius=8,
+            height=32,
+            width=140,
+        )
+        self.open_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
+
         self.export_dir_var = tk.StringVar()
         self._refresh_export_dir_label()
-        tk.Label(
+        ctk.CTkLabel(
             header,
             textvariable=self.export_dir_var,
-            font=("Sans", 8),
-            fg=COLOR_MUTED,
-            bg=COLOR_BG,
-            anchor=tk.E,
-        ).pack(fill=tk.X, pady=(4, 0))
+            font=("Sans", 11),
+            text_color=COLOR_MUTED,
+            anchor="e",
+        ).pack(fill=tk.X, pady=(6, 0))
 
         # Red accent divider
-        tk.Frame(self.root, bg=COLOR_RED, height=3).pack(fill=tk.X, padx=24)
+        ctk.CTkFrame(self.root, fg_color=COLOR_RED, height=3, corner_radius=0).pack(
+            fill=tk.X, padx=24
+        )
 
         # Search controls card
-        controls = tk.Frame(
+        controls = ctk.CTkFrame(
             self.root,
-            bg=COLOR_SURFACE,
-            padx=20,
-            pady=16,
-            highlightbackground=COLOR_BORDER,
-            highlightthickness=1,
+            fg_color=COLOR_SURFACE,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            corner_radius=12,
         )
-        controls.pack(fill=tk.X, padx=24, pady=(16, 12))
+        controls.pack(fill=tk.X, padx=24, pady=(14, 10))
 
-        tk.Label(
+        ctk.CTkLabel(
             controls,
             text="検索したい論文の内容（日本語の文章で入力 / 例: フィジカルAIに関する論文）",
-            font=("Sans", 10, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_SURFACE,
-        ).pack(anchor=tk.W, pady=(0, 6))
+            font=("Sans", 12, "bold"),
+            text_color=COLOR_BLACK,
+            anchor="w",
+        ).pack(fill=tk.X, padx=18, pady=(14, 6))
 
         self.query_var = tk.StringVar(value="")
-        self.query_entry = tk.Entry(
+        self.query_entry = ctk.CTkEntry(
             controls,
             textvariable=self.query_var,
-            font=("Sans", 12),
-            fg=COLOR_BLACK,
-            bg=COLOR_WHITE,
-            insertbackground=COLOR_RED,
-            relief=tk.SOLID,
-            bd=1,
+            placeholder_text="例: フィジカルAIに関する論文 / 日本株式市場におけるテクニカル分析",
+            font=("Sans", 14),
+            fg_color=COLOR_WHITE,
+            text_color=COLOR_BLACK,
+            border_color=COLOR_BLACK,
+            border_width=1,
+            corner_radius=8,
+            height=40,
         )
-        self.query_entry.pack(fill=tk.X, ipady=7)
+        self.query_entry.pack(fill=tk.X, padx=18)
         self.query_entry.bind("<Return>", lambda _event: self.start_search())
 
         # Options & action buttons row
-        action_row = tk.Frame(controls, bg=COLOR_SURFACE)
-        action_row.pack(fill=tk.X, pady=(12, 0))
+        action_row = ctk.CTkFrame(controls, fg_color=COLOR_SURFACE, corner_radius=0)
+        action_row.pack(fill=tk.X, padx=18, pady=(12, 6))
 
-        tk.Label(
+        ctk.CTkLabel(
             action_row,
             text="検索数:",
-            font=("Sans", 10, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_SURFACE,
+            font=("Sans", 12, "bold"),
+            text_color=COLOR_BLACK,
         ).pack(side=tk.LEFT)
 
         self.max_results_var = tk.StringVar(value=str(DEFAULT_MAX_RESULTS))
-        self.count_spinbox = tk.Spinbox(
+        self.count_menu = ctk.CTkOptionMenu(
             action_row,
-            from_=1,
-            to=10,
-            width=5,
-            textvariable=self.max_results_var,
-            font=("Sans", 11),
-            fg=COLOR_BLACK,
-            bg=COLOR_WHITE,
-            relief=tk.SOLID,
-            bd=1,
+            values=[str(i) for i in range(1, 11)],
+            variable=self.max_results_var,
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_WHITE,
+            button_color=COLOR_BLACK,
+            button_hover_color="#333333",
+            text_color=COLOR_BLACK,
+            dropdown_fg_color=COLOR_WHITE,
+            dropdown_text_color=COLOR_BLACK,
+            dropdown_hover_color=COLOR_SURFACE,
+            width=72,
+            height=32,
+            corner_radius=8,
         )
-        self.count_spinbox.pack(side=tk.LEFT, padx=(6, 16))
+        self.count_menu.pack(side=tk.LEFT, padx=(8, 16))
 
         self.skip_saved_var = tk.BooleanVar(value=True)
-        self.skip_saved_check = tk.Checkbutton(
+        self.skip_saved_check = ctk.CTkCheckBox(
             action_row,
             text="保存フォルダに存在する論文はスキップ",
             variable=self.skip_saved_var,
-            font=("Sans", 10),
-            fg=COLOR_BLACK,
-            bg=COLOR_SURFACE,
-            activebackground=COLOR_SURFACE,
-            selectcolor=COLOR_WHITE,
+            font=("Sans", 12),
+            text_color=COLOR_BLACK,
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            border_color=COLOR_BLACK,
+            checkmark_color=COLOR_WHITE,
         )
         self.skip_saved_check.pack(side=tk.LEFT)
 
-        self.download_button = tk.Button(
+        self.download_button = ctk.CTkButton(
             action_row,
             text="PDFを一括保存",
             command=self.download_all_pdfs,
-            font=("Sans", 10, "bold"),
-            fg=COLOR_WHITE,
-            bg=COLOR_BLACK,
-            activebackground="#333333",
-            activeforeground=COLOR_WHITE,
-            relief=tk.FLAT,
-            padx=16,
-            pady=7,
-            cursor="hand2",
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_BLACK,
+            hover_color="#333333",
+            text_color=COLOR_WHITE,
+            corner_radius=8,
+            height=34,
+            width=130,
             state=tk.DISABLED,
         )
         self.download_button.pack(side=tk.RIGHT, padx=(8, 0))
 
-        self.search_button = tk.Button(
+        self.search_button = ctk.CTkButton(
             action_row,
             text="検索を実行",
             command=self.start_search,
-            font=("Sans", 10, "bold"),
-            fg=COLOR_WHITE,
-            bg=COLOR_RED,
-            activebackground=COLOR_RED_HOVER,
-            activeforeground=COLOR_WHITE,
-            relief=tk.FLAT,
-            padx=20,
-            pady=7,
-            cursor="hand2",
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            text_color=COLOR_WHITE,
+            corner_radius=8,
+            height=34,
+            width=120,
         )
         self.search_button.pack(side=tk.RIGHT)
 
         self.estimate_var = tk.StringVar()
-        self.estimate_label = tk.Label(
+        self.estimate_label = ctk.CTkLabel(
             controls,
             textvariable=self.estimate_var,
-            font=("Sans", 8),
-            fg=COLOR_MUTED,
-            bg=COLOR_SURFACE,
-            anchor=tk.W,
+            font=("Sans", 11),
+            text_color=COLOR_MUTED,
+            anchor="w",
         )
-        self.estimate_label.pack(fill=tk.X, pady=(8, 0))
+        self.estimate_label.pack(fill=tk.X, padx=18, pady=(2, 12))
         self.max_results_var.trace_add("write", lambda *_args: self._update_estimate_label())
         self._update_estimate_label()
 
         # Status bar & progress bar
-        status_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24)
-        status_frame.pack(fill=tk.X, pady=(0, 6))
+        status_frame = ctk.CTkFrame(self.root, fg_color=COLOR_BG, corner_radius=0)
+        status_frame.pack(fill=tk.X, padx=24, pady=(0, 8))
 
         self.status_var = tk.StringVar(value="待機中: 検索文を入力して「検索を実行」を押してください。")
-        self.status_label = tk.Label(
+        ctk.CTkLabel(
             status_frame,
             textvariable=self.status_var,
-            font=("Sans", 10),
-            fg=COLOR_MUTED,
-            bg=COLOR_BG,
-            anchor=tk.W,
-        )
-        self.status_label.pack(fill=tk.X)
+            font=("Sans", 12),
+            text_color=COLOR_MUTED,
+            anchor="w",
+        ).pack(fill=tk.X)
 
-        style = ttk.Style(self.root)
-        style.theme_use("clam")
-        style.configure(
-            "Red.Horizontal.TProgressbar",
-            troughcolor=COLOR_SURFACE,
-            background=COLOR_RED,
-            bordercolor=COLOR_BORDER,
-            lightcolor=COLOR_RED,
-            darkcolor=COLOR_RED,
-        )
-        self.progress_var = tk.IntVar(value=0)
-        self.progress_bar = ttk.Progressbar(
+        self.progress_var = tk.DoubleVar(value=0.0)
+        self.progress_bar = ctk.CTkProgressBar(
             status_frame,
             variable=self.progress_var,
-            maximum=100,
-            mode="determinate",
-            style="Red.Horizontal.TProgressbar",
+            height=8,
+            corner_radius=4,
+            fg_color=COLOR_SURFACE,
+            progress_color=COLOR_RED,
         )
-        self.progress_bar.pack(fill=tk.X, pady=(4, 0))
+        self.progress_bar.pack(fill=tk.X, pady=(6, 0))
 
-        # Results display area
-        results_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24, pady=4)
-        results_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
-
-        tk.Label(
-            results_frame,
+        # Results display area (Scrollable Cards)
+        results_header = ctk.CTkFrame(self.root, fg_color=COLOR_BG, corner_radius=0)
+        results_header.pack(fill=tk.X, padx=24, pady=(2, 4))
+        ctk.CTkLabel(
+            results_header,
             text="検索結果",
-            font=("Sans", 11, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_BG,
-        ).pack(anchor=tk.W, pady=(0, 6))
+            font=("Sans", 13, "bold"),
+            text_color=COLOR_BLACK,
+            anchor="w",
+        ).pack(side=tk.LEFT)
 
-        self.result_text = scrolledtext.ScrolledText(
-            results_frame,
-            wrap=tk.WORD,
-            font=("Sans", 10),
-            fg=COLOR_BLACK,
-            bg=COLOR_WHITE,
-            relief=tk.SOLID,
-            bd=1,
-            padx=14,
-            pady=12,
-            state=tk.DISABLED,
+        self.results_scroll = ctk.CTkScrollableFrame(
+            self.root,
+            fg_color=COLOR_SURFACE,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            corner_radius=12,
         )
-        self.result_text.pack(fill=tk.BOTH, expand=True)
+        self.results_scroll.pack(fill=tk.BOTH, expand=True, padx=24, pady=(0, 20))
+        self._show_placeholder_message("検索を実行すると、ここに論文カードが表示されます。")
 
-        # Configure text tags
-        self.result_text.tag_configure("title", font=("Sans", 12, "bold"), foreground=COLOR_BLACK)
-        self.result_text.tag_configure("black_bold", font=("Sans", 10, "bold"), foreground=COLOR_BLACK)
-        self.result_text.tag_configure("red_bold", font=("Sans", 10, "bold"), foreground=COLOR_RED)
-        self.result_text.tag_configure("red", font=("Sans", 10), foreground=COLOR_RED)
-        self.result_text.tag_configure("meta", font=("Sans", 9, "bold"), foreground=COLOR_MUTED)
-        self.result_text.tag_configure("muted", font=("Sans", 9), foreground=COLOR_MUTED)
-        self.result_text.tag_configure("body", font=("Sans", 10), foreground=COLOR_BLACK)
-        self.result_text.tag_configure("border", font=("Sans", 9), foreground=COLOR_BORDER)
+    def _clear_cards(self) -> None:
+        for widget in self._card_widgets:
+            widget.destroy()
+        self._card_widgets.clear()
+
+    def _show_placeholder_message(self, message: str, text_color: str = COLOR_MUTED) -> None:
+        self._clear_cards()
+        card = ctk.CTkFrame(
+            self.results_scroll,
+            fg_color=COLOR_CARD,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            corner_radius=10,
+        )
+        card.pack(fill=tk.X, padx=8, pady=8)
+        ctk.CTkLabel(
+            card,
+            text=message,
+            font=("Sans", 12),
+            text_color=text_color,
+            anchor="w",
+            justify="left",
+        ).pack(fill=tk.X, padx=16, pady=16)
+        self._card_widgets.append(card)
+
+    def _refresh_export_dir_label(self) -> None:
+        if self._export_dir:
+            self.export_dir_var.set(f"PDF保存先: {self._export_dir}")
+        else:
+            self.export_dir_var.set("PDF保存先: 未設定（保存時にフォルダを選択）")
+
+    def select_export_dir(self) -> None:
+        initial = self._export_dir if self._export_dir and Path(self._export_dir).exists() else None
+        chosen = filedialog.askdirectory(
+            title="論文 PDF の保存先フォルダを選択",
+            initialdir=initial,
+        )
+        if not chosen:
+            return
+        self._export_dir = chosen
+        save_export_dir_to_config(Path(self.config_path), chosen)
+        self._refresh_export_dir_label()
+        self.status_var.set(f"PDF保存先フォルダを設定しました: {chosen}")
+
+    def open_export_dir(self) -> None:
+        if not self._export_dir:
+            messagebox.showinfo(
+                "保存フォルダ未設定",
+                "先に「保存フォルダ設定」からフォルダを選択してください。",
+            )
+            return
+        open_folder_in_explorer(Path(self._export_dir))
+
+    def _resolve_export_dir(self, dialog_title: str) -> Path | None:
+        if self._export_dir:
+            return Path(self._export_dir)
+        chosen = filedialog.askdirectory(title=dialog_title)
+        if not chosen:
+            return None
+        self._export_dir = chosen
+        save_export_dir_to_config(Path(self.config_path), chosen)
+        self._refresh_export_dir_label()
+        return Path(chosen)
+
+    def _update_estimate_label(self) -> None:
+        raw = self.max_results_var.get().strip()
+        try:
+            count = int(raw)
+        except ValueError:
+            self.estimate_var.set("検索数に 1〜10 の整数を指定してください。")
+            return
+        if count < 1 or count > 10:
+            self.estimate_var.set("検索数は 1〜10 の範囲で指定してください。")
+            return
+        self.estimate_var.set(estimate_run_cost_and_time(count, self.config, fast_mode=True))
 
     def start_search(self) -> None:
         if self._is_running:
@@ -499,9 +578,9 @@ class HQPaperApp:
         self._is_running = True
         self.search_button.configure(state=tk.DISABLED, text="検索中...")
         self.download_button.configure(state=tk.DISABLED)
-        self.progress_var.set(0)
+        self.progress_var.set(0.0)
         self.status_var.set(f"実行中 (0%): 候補{fetch_count}件の検索を開始しています...")
-        self._set_plain_message("論文を収集・評価しています。完了までしばらくお待ちください...\n", "muted")
+        self._show_placeholder_message("論文を収集・評価しています。完了までしばらくお待ちください...")
 
         config = load_config(self.config_path).model_copy(update={"max_results": fetch_count})
         self.config = config
@@ -532,18 +611,6 @@ class HQPaperApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _update_estimate_label(self) -> None:
-        raw = self.max_results_var.get().strip()
-        try:
-            count = int(raw)
-        except ValueError:
-            self.estimate_var.set("目安: 検索数に 1〜10 の整数を入力してください。")
-            return
-        if count < 1 or count > 10:
-            self.estimate_var.set("目安: 検索数は 1〜10 の範囲で指定してください。")
-            return
-        self.estimate_var.set(estimate_run_cost_and_time(count, self.config, fast_mode=True))
-
     def _poll_queue(self) -> None:
         try:
             while True:
@@ -551,12 +618,12 @@ class HQPaperApp:
 
                 if kind == "progress":
                     pct, msg = payload  # type: ignore[misc]
-                    self.progress_var.set(pct)
+                    self.progress_var.set(max(0.0, min(pct / 100.0, 1.0)))
                     self.status_var.set(f"実行中 ({pct}%): {msg}")
 
                 elif kind == "search_success":
                     self._is_running = False
-                    self.progress_var.set(100)
+                    self.progress_var.set(1.0)
                     self.search_button.configure(state=tk.NORMAL, text="検索を実行")
                     evaluated: tuple[EvaluatedPaper, ...] = payload  # type: ignore[assignment]
                     self._evaluated_papers = evaluated
@@ -565,7 +632,7 @@ class HQPaperApp:
 
                     rec_count = sum(1 for e in evaluated if e.evaluation.is_recommended)
                     self.status_var.set(
-                        f"完了 (100%): {len(evaluated)}件を評価し、{rec_count}件を推奨しました。"
+                        f"完了 (100%): {len(evaluated)}件を表示しました（うち推奨 {rec_count}件）。"
                     )
                     self._render_results(evaluated)
 
@@ -589,52 +656,17 @@ class HQPaperApp:
                     if self._evaluated_papers:
                         self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
                     self.status_var.set(f"エラーが発生しました: {payload}")
-                    self._set_plain_message(f"エラー: {payload}\n", "red_bold")
+                    self._show_placeholder_message(f"エラー: {payload}", text_color=COLOR_RED)
                     messagebox.showerror("実行エラー", str(payload))
         except queue.Empty:
             pass
         finally:
             self.root.after(150, self._poll_queue)
 
-    def _set_plain_message(self, text: str, tag: str) -> None:
-        self.result_text.configure(state=tk.NORMAL)
-        self.result_text.delete("1.0", tk.END)
-        self.result_text.insert(tk.END, text, tag)
-        self.result_text.configure(state=tk.DISABLED)
-
-    def _insert_clickable_link(self, label: str, url: str) -> None:
-        self._link_counter += 1
-        tag_name = f"link_{self._link_counter}"
-        self.result_text.tag_configure(
-            tag_name,
-            font=("Sans", 9, "underline"),
-            foreground=COLOR_RED,
-        )
-        self.result_text.tag_bind(
-            tag_name,
-            "<Button-1>",
-            lambda _e, target=url: webbrowser.open(target),
-        )
-        self.result_text.tag_bind(
-            tag_name,
-            "<Enter>",
-            lambda _e: self.result_text.configure(cursor="hand2"),
-        )
-        self.result_text.tag_bind(
-            tag_name,
-            "<Leave>",
-            lambda _e: self.result_text.configure(cursor=""),
-        )
-        self.result_text.insert(tk.END, label, tag_name)
-
     def _render_results(self, evaluated_papers: tuple[EvaluatedPaper, ...]) -> None:
-        self.result_text.configure(state=tk.NORMAL)
-        self.result_text.delete("1.0", tk.END)
-        self._link_counter = 0
-
+        self._clear_cards()
         if not evaluated_papers:
-            self.result_text.insert(tk.END, "条件に一致する論文が見つかりませんでした。\n", "muted")
-            self.result_text.configure(state=tk.DISABLED)
+            self._show_placeholder_message("条件に一致する論文が見つかりませんでした。")
             return
 
         sorted_papers = sorted(
@@ -648,77 +680,110 @@ class HQPaperApp:
             ev = item.evaluation
             decision = item.filtered_paper.decision
 
-            badge = "[推奨] " if ev.is_recommended else "[参考] "
-            self.result_text.insert(
-                tk.END, f"{idx}. {badge}", "red_bold" if ev.is_recommended else "black_bold"
+            card = ctk.CTkFrame(
+                self.results_scroll,
+                fg_color=COLOR_CARD,
+                border_width=1,
+                border_color=COLOR_RED if ev.is_recommended else COLOR_BORDER,
+                corner_radius=10,
             )
-            self.result_text.insert(tk.END, f"{paper.title}\n", "title")
-            self.result_text.insert(
-                tk.END,
-                f"   arXiv: {paper.arxiv_id}  |  公開日: {paper.published_at.strftime('%Y-%m-%d')}  |  "
-                f"関連度: {ev.relevance_score}/10  新規性: {ev.novelty_score}/10  妥当性: {ev.rigor_score}/10\n",
-                "meta",
+            card.pack(fill=tk.X, padx=8, pady=6)
+            self._card_widgets.append(card)
+
+            # Top row: badge + title
+            top_row = ctk.CTkFrame(card, fg_color=COLOR_CARD, corner_radius=0)
+            top_row.pack(fill=tk.X, padx=14, pady=(12, 6))
+
+            badge_text = "推奨" if ev.is_recommended else "参考"
+            ctk.CTkLabel(
+                top_row,
+                text=f"{idx}. {badge_text}",
+                font=("Sans", 11, "bold"),
+                fg_color=COLOR_RED if ev.is_recommended else COLOR_BLACK,
+                text_color=COLOR_WHITE,
+                corner_radius=6,
+                padx=8,
+                pady=2,
+            ).pack(side=tk.LEFT, anchor="n", padx=(0, 10))
+
+            ctk.CTkLabel(
+                top_row,
+                text=paper.title,
+                font=("Sans", 14, "bold"),
+                text_color=COLOR_BLACK,
+                anchor="w",
+                justify="left",
+                wraplength=760,
+            ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+            # Meta & scores row
+            meta_text = (
+                f"arXiv: {paper.arxiv_id}  |  公開日: {paper.published_at.strftime('%Y-%m-%d')}  |  "
+                f"関連度 {ev.relevance_score}/10  ・  新規性 {ev.novelty_score}/10  ・  妥当性 {ev.rigor_score}/10"
             )
-            self.result_text.insert(tk.END, "   リンク: ", "muted")
-            self._insert_clickable_link("arXivページを開く", paper.entry_url)
+            ctk.CTkLabel(
+                card,
+                text=meta_text,
+                font=("Sans", 11, "bold"),
+                text_color=COLOR_MUTED,
+                anchor="w",
+            ).pack(fill=tk.X, padx=14, pady=(0, 4))
+
+            ctk.CTkLabel(
+                card,
+                text=f"通過理由: {', '.join(decision.reasons)}",
+                font=("Sans", 11),
+                text_color=COLOR_MUTED,
+                anchor="w",
+            ).pack(fill=tk.X, padx=14, pady=(0, 10))
+
+            # Action buttons row
+            btn_row = ctk.CTkFrame(card, fg_color=COLOR_CARD, corner_radius=0)
+            btn_row.pack(fill=tk.X, padx=14, pady=(0, 12))
+
+            ctk.CTkButton(
+                btn_row,
+                text="arXivページを開く",
+                command=lambda url=paper.entry_url: webbrowser.open(url),
+                font=("Sans", 11, "bold"),
+                fg_color=COLOR_WHITE,
+                hover_color=COLOR_SURFACE,
+                text_color=COLOR_BLACK,
+                border_width=1,
+                border_color=COLOR_BLACK,
+                corner_radius=6,
+                height=28,
+                width=130,
+            ).pack(side=tk.LEFT)
+
             if paper.pdf_url:
-                self.result_text.insert(tk.END, "  |  ", "muted")
-                self._insert_clickable_link("ブラウザでPDFを開く", paper.pdf_url)
-                self.result_text.insert(tk.END, "  |  ", "muted")
-                save_btn = tk.Button(
-                    self.result_text,
+                ctk.CTkButton(
+                    btn_row,
+                    text="ブラウザでPDFを開く",
+                    command=lambda url=paper.pdf_url: webbrowser.open(url),
+                    font=("Sans", 11, "bold"),
+                    fg_color=COLOR_WHITE,
+                    hover_color=COLOR_SURFACE,
+                    text_color=COLOR_RED,
+                    border_width=1,
+                    border_color=COLOR_RED,
+                    corner_radius=6,
+                    height=28,
+                    width=140,
+                ).pack(side=tk.LEFT, padx=(8, 0))
+
+                ctk.CTkButton(
+                    btn_row,
                     text="PDFを保存",
                     command=lambda target=item: self.download_single_pdf(target),
-                    font=("Sans", 9, "bold"),
-                    fg=COLOR_WHITE,
-                    bg=COLOR_BLACK,
-                    activebackground="#333333",
-                    activeforeground=COLOR_WHITE,
-                    relief=tk.FLAT,
-                    padx=8,
-                    pady=2,
-                    cursor="hand2",
-                )
-                self.result_text.window_create(tk.END, window=save_btn)
-            self.result_text.insert(tk.END, "\n", "muted")
-
-            self.result_text.insert(
-                tk.END, f"   通過理由: {', '.join(decision.reasons)}\n", "muted"
-            )
-
-            self.result_text.insert(tk.END, "\n" + "─" * 78 + "\n\n", "border")
-
-        self.result_text.configure(state=tk.DISABLED)
-
-    def _refresh_export_dir_label(self) -> None:
-        if self._export_dir:
-            self.export_dir_var.set(f"PDF保存先: {self._export_dir}")
-        else:
-            self.export_dir_var.set("PDF保存先: 未設定（保存時にフォルダを選択）")
-
-    def select_export_dir(self) -> None:
-        initial = self._export_dir if self._export_dir and Path(self._export_dir).exists() else None
-        chosen = filedialog.askdirectory(
-            title="論文 PDF の保存先フォルダを選択",
-            initialdir=initial,
-        )
-        if not chosen:
-            return
-        self._export_dir = chosen
-        save_export_dir_to_config(Path(self.config_path), chosen)
-        self._refresh_export_dir_label()
-        self.status_var.set(f"PDF保存先フォルダを設定しました: {chosen}")
-
-    def _resolve_export_dir(self, dialog_title: str) -> Path | None:
-        if self._export_dir:
-            return Path(self._export_dir)
-        chosen = filedialog.askdirectory(title=dialog_title)
-        if not chosen:
-            return None
-        self._export_dir = chosen
-        save_export_dir_to_config(Path(self.config_path), chosen)
-        self._refresh_export_dir_label()
-        return Path(chosen)
+                    font=("Sans", 11, "bold"),
+                    fg_color=COLOR_BLACK,
+                    hover_color="#333333",
+                    text_color=COLOR_WHITE,
+                    corner_radius=6,
+                    height=28,
+                    width=100,
+                ).pack(side=tk.RIGHT)
 
     def download_single_pdf(self, item: EvaluatedPaper) -> None:
         dest_dir = self._resolve_export_dir("論文 PDF の保存先フォルダを選択")
@@ -767,62 +832,65 @@ class HQPaperApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def open_settings_window(self) -> tk.Toplevel:
+    def open_settings_window(self) -> ctk.CTkToplevel:
         """Open a modal dialog window to configure API keys and save them to .env."""
         secrets = load_secrets(self.env_path)
-        win = tk.Toplevel(self.root)
+        win = ctk.CTkToplevel(self.root)
         win.title("APIキー設定 - HQPaper")
-        win.geometry("520x340")
+        win.geometry("540x380")
         win.resizable(False, False)
-        win.configure(bg=COLOR_BG)
+        win.configure(fg_color=COLOR_BG)
         win.transient(self.root)
         win.grab_set()
 
-        header = tk.Frame(win, bg=COLOR_BG, padx=20, pady=14)
-        header.pack(fill=tk.X)
-        tk.Label(
+        header = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
+        header.pack(fill=tk.X, padx=20, pady=(16, 10))
+        ctk.CTkLabel(
             header,
             text="APIキー設定 (.env)",
-            font=("Sans", 14, "bold"),
-            fg=COLOR_BLACK,
-            bg=COLOR_BG,
-        ).pack(anchor=tk.W)
-        tk.Frame(win, bg=COLOR_RED, height=2).pack(fill=tk.X, padx=20)
+            font=("Sans", 16, "bold"),
+            text_color=COLOR_BLACK,
+            anchor="w",
+        ).pack(fill=tk.X)
+        ctk.CTkFrame(win, fg_color=COLOR_RED, height=2, corner_radius=0).pack(
+            fill=tk.X, padx=20
+        )
 
-        form = tk.Frame(win, bg=COLOR_BG, padx=20, pady=14)
-        form.pack(fill=tk.BOTH, expand=True)
+        form = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
+        form.pack(fill=tk.BOTH, expand=True, padx=20, pady=14)
 
         gemini_var = tk.StringVar(value=secrets.gemini_api_key or "")
         s2_var = tk.StringVar(value=secrets.s2_api_key or "")
         openalex_var = tk.StringVar(value=secrets.openalex_email or "")
         show_keys_var = tk.BooleanVar(value=False)
 
-        entries: list[tk.Entry] = []
+        entries: list[ctk.CTkEntry] = []
         fields = [
             ("GEMINI_API_KEY (必須)", gemini_var, True),
             ("S2_API_KEY (任意: Semantic Scholar)", s2_var, True),
             ("OPENALEX_EMAIL (任意: OpenAlex)", openalex_var, False),
         ]
         for label_text, var, is_secret in fields:
-            tk.Label(
+            ctk.CTkLabel(
                 form,
                 text=label_text,
-                font=("Sans", 9, "bold"),
-                fg=COLOR_BLACK,
-                bg=COLOR_BG,
-            ).pack(anchor=tk.W, pady=(6, 2))
-            entry = tk.Entry(
+                font=("Sans", 11, "bold"),
+                text_color=COLOR_BLACK,
+                anchor="w",
+            ).pack(fill=tk.X, pady=(6, 2))
+            entry = ctk.CTkEntry(
                 form,
                 textvariable=var,
-                font=("Sans", 10),
-                fg=COLOR_BLACK,
-                bg=COLOR_WHITE,
-                insertbackground=COLOR_RED,
-                relief=tk.SOLID,
-                bd=1,
+                font=("Sans", 12),
+                fg_color=COLOR_WHITE,
+                text_color=COLOR_BLACK,
+                border_color=COLOR_BLACK,
+                border_width=1,
+                corner_radius=8,
+                height=34,
                 show="*" if is_secret else "",
             )
-            entry.pack(fill=tk.X, ipady=4)
+            entry.pack(fill=tk.X)
             if is_secret:
                 entries.append(entry)
 
@@ -831,20 +899,21 @@ class HQPaperApp:
             for ent in entries:
                 ent.configure(show=mask)
 
-        tk.Checkbutton(
+        ctk.CTkCheckBox(
             form,
             text="APIキーを表示する",
             variable=show_keys_var,
             command=toggle_mask,
-            font=("Sans", 9),
-            fg=COLOR_MUTED,
-            bg=COLOR_BG,
-            activebackground=COLOR_BG,
-            selectcolor=COLOR_WHITE,
-        ).pack(anchor=tk.W, pady=(8, 0))
+            font=("Sans", 11),
+            text_color=COLOR_MUTED,
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            border_color=COLOR_BLACK,
+            checkmark_color=COLOR_WHITE,
+        ).pack(anchor="w", pady=(10, 0))
 
-        btn_row = tk.Frame(win, bg=COLOR_BG, padx=20, pady=14)
-        btn_row.pack(fill=tk.X)
+        btn_row = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
+        btn_row.pack(fill=tk.X, padx=20, pady=(0, 16))
 
         def on_save() -> None:
             updates = {
@@ -856,41 +925,39 @@ class HQPaperApp:
             self.status_var.set("APIキーを .env に保存しました。")
             win.destroy()
 
-        tk.Button(
+        ctk.CTkButton(
             btn_row,
             text="キャンセル",
             command=win.destroy,
-            font=("Sans", 10),
-            fg=COLOR_BLACK,
-            bg=COLOR_SURFACE,
-            activebackground=COLOR_BORDER,
-            relief=tk.SOLID,
-            bd=1,
-            padx=14,
-            pady=5,
-            cursor="hand2",
+            font=("Sans", 12),
+            fg_color=COLOR_WHITE,
+            hover_color=COLOR_SURFACE,
+            text_color=COLOR_BLACK,
+            border_width=1,
+            border_color=COLOR_BLACK,
+            corner_radius=8,
+            height=32,
+            width=100,
         ).pack(side=tk.RIGHT, padx=(8, 0))
 
-        tk.Button(
+        ctk.CTkButton(
             btn_row,
             text="保存",
             command=on_save,
-            font=("Sans", 10, "bold"),
-            fg=COLOR_WHITE,
-            bg=COLOR_RED,
-            activebackground=COLOR_RED_HOVER,
-            activeforeground=COLOR_WHITE,
-            relief=tk.FLAT,
-            padx=18,
-            pady=6,
-            cursor="hand2",
+            font=("Sans", 12, "bold"),
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            text_color=COLOR_WHITE,
+            corner_radius=8,
+            height=32,
+            width=100,
         ).pack(side=tk.RIGHT)
 
         return win
 
 
 def main() -> int:
-    root = tk.Tk()
+    root = ctk.CTk()
     HQPaperApp(root)
     root.mainloop()
     return 0
