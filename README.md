@@ -1,8 +1,15 @@
 # HQPaper
 
+[日本語](#japanese) | [English](#english)
+
+---
+
+<a id="japanese"></a>
+## 日本語
+
 日本語の自然文リクエストを Gemini API で検索クエリへ変換し、arXiv から収集した論文を学術メタデータ（Semantic Scholar / OpenAlex）で定量フィルタリングしたうえで、Gemini による定性評価・日本語要約・Markdown レポート出力までを行うパイプラインです。
 
-## 主な機能
+### 主な機能
 
 1. **日本語自然文からのクエリ生成 (`src/query_builder.py`)**
    - 例: `「フィジカルAIに関する論文」` のような日本語の文章を Gemini (`gemini-2.5-flash`) が解釈し、英語の専門用語・類義語を展開した arXiv 検索クエリを自動生成します。
@@ -20,9 +27,7 @@
 5. **Markdown レポート出力 (`src/reporter.py`)**
    - 評価結果を `reports/report_YYYYMMDD_HHMMSS.md` として出力します。
 
----
-
-## セットアップ
+### セットアップ
 
 Python 3.11 以上が必要です（動作確認環境: Python 3.12.3）。
 
@@ -48,11 +53,7 @@ S2_API_KEY=
 OPENALEX_EMAIL=
 ```
 
----
-
-## 使い方
-
-### 基本実行
+### 使い方
 
 コマンドライン引数に日本語の検索文を渡して実行します。
 
@@ -66,8 +67,6 @@ OPENALEX_EMAIL=
 .venv/bin/python -m src.main
 ```
 
-### オプション
-
 | オプション | 説明 |
 | :--- | :--- |
 | `--config PATH` | 設定ファイルのパス（デフォルト: `config.yaml`） |
@@ -75,17 +74,7 @@ OPENALEX_EMAIL=
 | `--max-results N` | arXiv から取得する最大論文数を上書き |
 | `--no-cache` | SQLite の既読キャッシュを無視して再取得 |
 
-例:
-
-```bash
-.venv/bin/python -m src.main "マルチモーダルエージェントの最新研究" --max-results 10 --no-cache
-```
-
----
-
-## 設定 (`config.yaml`)
-
-`config.yaml` で対象カテゴリ、使用モデル、フィルタ閾値、リクエスト間隔などを調整できます。
+### 設定 (`config.yaml`)
 
 - `default_query`: 引数省略時のデフォルト検索文
 - `categories`: 検索対象の arXiv カテゴリ（初期値: `["cs.AI"]`）
@@ -96,11 +85,7 @@ OPENALEX_EMAIL=
 - `evaluation`: PDF 深掘りレビューの対象基準（`min_relevance_for_pdf`, `max_pdf_reviews`）
 - `paths`: SQLite DB・PDF キャッシュ・Markdown レポートの保存先
 
----
-
-## テスト
-
-外部ネットワーク通信を行わないモックベースのユニットテストを実行できます。
+### テスト
 
 ```bash
 .venv/bin/pytest -v
@@ -108,27 +93,118 @@ OPENALEX_EMAIL=
 
 ---
 
-## ディレクトリ構成
+<a id="english"></a>
+## English
+
+A Gemini-powered pipeline that translates Japanese natural-language queries into arXiv searches, filters papers using academic metadata (Semantic Scholar / OpenAlex), and generates structured Japanese evaluations and Markdown reports.
+
+### Key Features
+
+1. **Natural-Language Query Translation (`src/query_builder.py`)**
+   - Converts Japanese research requests (e.g., `"フィジカルAIに関する論文"`) into English technical keywords and valid arXiv search queries using Gemini (`gemini-2.5-flash`) with Structured Outputs.
+2. **arXiv Paper Collection & Deduplication (`src/collector.py`, `src/storage.py`)**
+   - Collects recent papers from target arXiv categories (default: `cs.AI`) via `arxiv`, while caching processed IDs in SQLite (`data/papers.db`) to avoid duplicate processing.
+3. **Quantitative Filtering (`src/filter.py`)**
+   - Enriches papers with Semantic Scholar / OpenAlex metadata and checks repository URLs in abstracts:
+     - **Condition A (Author Track Record)**: At least one author with `h-index >= 10` or affiliated with a top research institution.
+     - **Condition B (Venue / Citations)**: Accepted at a top venue or meets citation velocity thresholds.
+     - **Condition C (Code Availability)**: Contains a GitHub, GitLab, or Hugging Face URL in the abstract.
+     - **Cold-Start Bypass**: Brand-new preprints (<= 14 days old) not yet indexed by external graphs are passed through to Stage 3.
+4. **Qualitative Evaluation & PDF Deep Review (`src/evaluator.py`)**
+   - Scores relevance, novelty, and rigor (1–10) and generates a 3-line Japanese summary with `gemini-2.5-flash`.
+   - Downloads PDFs for top recommended papers and produces a detailed full-text review with `gemini-2.5-pro`.
+5. **Markdown Reporting (`src/reporter.py`)**
+   - Outputs structured digest reports to `reports/report_YYYYMMDD_HHMMSS.md`.
+
+### Setup
+
+Requires Python 3.11+ (verified on Python 3.12.3).
+
+```bash
+# 1. Create a virtual environment and install dependencies
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+
+# 2. Create your .env file
+cp .env.example .env
+```
+
+Edit `.env` and set your API keys:
+
+```env
+# Required: Gemini API key from Google AI Studio
+GEMINI_API_KEY=your_gemini_api_key_here
+
+# Optional (recommended): Semantic Scholar API key
+S2_API_KEY=
+
+# Optional (recommended): Email for OpenAlex Polite Pool
+OPENALEX_EMAIL=
+```
+
+### Usage
+
+Pass a Japanese natural-language query via the CLI:
+
+```bash
+.venv/bin/python -m src.main "フィジカルAIに関する論文"
+```
+
+If omitted, `default_query` from `config.yaml` is used:
+
+```bash
+.venv/bin/python -m src.main
+```
+
+| Option | Description |
+| :--- | :--- |
+| `--config PATH` | Path to config file (default: `config.yaml`) |
+| `--env PATH` | Path to `.env` file (default: `.env`) |
+| `--max-results N` | Override maximum number of arXiv results |
+| `--no-cache` | Ignore SQLite cache and re-fetch papers |
+
+### Configuration (`config.yaml`)
+
+- `default_query`: Default query when no CLI argument is provided
+- `categories`: Target arXiv categories (default: `["cs.AI"]`)
+- `max_results`: Maximum papers fetched per run
+- `request_interval_seconds`: Polite delay between external API calls (seconds)
+- `models`: Gemini model names for query building, abstract evaluation, and PDF review
+- `filter`: Thresholds for `min_h_index`, `min_citations_per_year`, `top_venues`, `top_institutions`, and `allow_cold_start_bypass`
+- `evaluation`: Criteria for PDF deep review (`min_relevance_for_pdf`, `max_pdf_reviews`)
+- `paths`: Output paths for SQLite DB, cached PDFs, and Markdown reports
+
+### Testing
+
+Run the mocked unit and end-to-end tests (no external network calls):
+
+```bash
+.venv/bin/pytest -v
+```
+
+---
+
+## Directory Structure
 
 ```text
 .
-├── .env.example          # 環境変数テンプレート
+├── .env.example          # Environment variable template
 ├── .gitignore
 ├── README.md
-├── config.yaml           # パイプライン設定
-├── gemini_arxiv.md       # 実装計画書
-├── pyproject.toml        # 依存関係・pytest設定
+├── config.yaml           # Pipeline configuration
+├── gemini_arxiv.md       # Implementation plan
+├── pyproject.toml        # Dependencies & pytest config
 ├── src/
 │   ├── __init__.py
-│   ├── collector.py      # Stage 1: arXiv論文収集・既読除外
-│   ├── config.py         # 設定・環境変数ローダー
-│   ├── evaluator.py      # Stage 3: Gemini評価・PDF深掘り要約
-│   ├── filter.py         # Stage 2: 学術メタデータ取得・定量フィルタ
-│   ├── main.py           # CLI・パイプライン実行
-│   ├── models.py         # イミュータブルなデータモデル定義
-│   ├── query_builder.py  # 日本語自然文 -> arXivクエリ変換
-│   ├── reporter.py       # Markdownレポート生成
-│   └── storage.py        # SQLiteキャッシュ管理
+│   ├── collector.py      # Stage 1: arXiv collection & deduplication
+│   ├── config.py         # Config & secret loaders
+│   ├── evaluator.py      # Stage 3: Gemini evaluation & PDF review
+│   ├── filter.py         # Stage 2: Academic metadata & quantitative filter
+│   ├── main.py           # CLI entrypoint & orchestration
+│   ├── models.py         # Immutable Pydantic data models
+│   ├── query_builder.py  # Japanese query -> arXiv query translation
+│   ├── reporter.py       # Markdown report generator
+│   └── storage.py        # SQLite persistence layer
 └── tests/
-    └── test_pipeline.py  # ユニットテスト
+    └── test_pipeline.py  # Unit & E2E mocked tests
 ```
