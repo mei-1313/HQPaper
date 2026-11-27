@@ -281,6 +281,7 @@ def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
 
         app._render_results((item,))
         assert len(app._card_widgets) == 1
+        assert app.results_scroll._check_if_valid_scroll(".!ctkoptionmenu.!dropdown") is False
     finally:
         root.destroy()
 

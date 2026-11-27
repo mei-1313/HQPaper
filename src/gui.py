@@ -260,6 +260,15 @@ def download_paper_pdf_with_status(
     return download_paper_pdf(item, dest_dir, cache_dir), False
 
 
+class _SafeScrollableFrame(ctk.CTkScrollableFrame):
+    """CTkScrollableFrame guarding against Tk string widget events on Linux."""
+
+    def _check_if_valid_scroll(self, widget: object) -> bool:
+        if isinstance(widget, str) or not hasattr(widget, "master"):
+            return False
+        return super()._check_if_valid_scroll(widget)
+
+
 class HQPaperApp:
     """Rich CustomTkinter desktop GUI for searching, evaluating, and downloading arXiv PDFs."""
 
@@ -600,7 +609,7 @@ class HQPaperApp:
             anchor="w",
         ).pack(side=tk.LEFT)
 
-        self.results_scroll = ctk.CTkScrollableFrame(
+        self.results_scroll = _SafeScrollableFrame(
             self.root,
             fg_color=COLOR_SURFACE,
             border_width=1,
