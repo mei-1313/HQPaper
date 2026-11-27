@@ -220,10 +220,31 @@ def download_paper_pdf(
         shutil.copy2(cached_path, dest_path)
         return dest_path
 
+    candidate_urls = tuple(
+        dict.fromkeys(
+            url
+            for url in (
+                paper.pdf_url,
+                f"https://arxiv.org/pdf/{paper.arxiv_id}",
+                f"https://arxiv.org/pdf/{paper.arxiv_id}.pdf",
+            )
+            if url
+        )
+    )
+    last_exc: Exception | None = None
     with httpx.Client(timeout=60.0, follow_redirects=True) as client:
-        resp = client.get(paper.pdf_url)
-        resp.raise_for_status()
-        dest_path.write_bytes(resp.content)
+        for url in candidate_urls:
+            try:
+                resp = client.get(url)
+                resp.raise_for_status()
+                dest_path.write_bytes(resp.content)
+                return dest_path
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                if exc.response.status_code != 404:
+                    raise
+    if last_exc is not None:
+        raise last_exc
     return dest_path
 
 
@@ -895,12 +916,15 @@ class HQPaperApp:
                     self._show_placeholder_message(cancel_msg, text_color=COLOR_MUTED)
 
                 elif kind == "pdf_batch_success":
-                    saved_paths, skipped_count = payload  # type: ignore[misc]
+                    saved_paths, skipped_count, failed_ids = payload  # type: ignore[misc]
                     self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    notes: list[str] = []
                     if skipped_count > 0:
-                        msg = f"{len(saved_paths)}件の PDF を保存しました（{skipped_count}件は保存済みのためスキップ）。"
-                    else:
-                        msg = f"{len(saved_paths)}件の PDF を保存しました。"
+                        notes.append(f"保存済みスキップ: {skipped_count}件")
+                    if failed_ids:
+                        notes.append(f"PDF取得不可: {', '.join(failed_ids)}")
+                    suffix = f"（{' / '.join(notes)}）" if notes else ""
+                    msg = f"{len(saved_paths)}件の PDF を保存しました{suffix}。"
                     self.status_var.set(msg)
                     messagebox.showinfo("保存完了", msg)
 
@@ -917,6 +941,11 @@ class HQPaperApp:
                         f"この論文はすでに保存されています:\n{existing_path}",
                     )
 
+                elif kind == "pdf_error":
+                    self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    self.status_var.set(str(payload))
+                    messagebox.showerror("PDF保存エラー", str(payload))
+
                 elif kind == "error":
                     self._is_running = False
                     self._cancel_event = None
@@ -924,8 +953,8 @@ class HQPaperApp:
                     self.cancel_button.configure(state=tk.DISABLED)
                     if self._evaluated_papers:
                         self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
-                    self.status_var.set(f"エラーが発生しました: {payload}")
-                    self._show_placeholder_message(f"エラー: {payload}", text_color=COLOR_RED)
+                    self.status_var.set(str(payload))
+                    self._show_placeholder_message(str(payload), text_color=COLOR_RED)
                     messagebox.showerror("実行エラー", str(payload))
         except queue.Empty:
             pass
@@ -1070,7 +1099,7 @@ class HQPaperApp:
                 else:
                     self._result_queue.put(("pdf_single_success", saved))
             except Exception as exc:
-                self._result_queue.put(("error", format_friendly_error(exc)))
+                self._result_queue.put(("pdf_error", format_friendly_error(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1093,21 +1122,26 @@ class HQPaperApp:
             try:
                 saved_paths: list[Path] = []
                 skipped_count = 0
+                failed_ids: list[str] = []
                 fetched_any = False
                 for item in papers:
                     paper = item.filtered_paper.paper
                     if not paper.pdf_url:
+                        failed_ids.append(paper.arxiv_id)
                         continue
                     if find_existing_pdf_in_dir(dest_dir, paper.arxiv_id) is not None:
                         skipped_count += 1
                         continue
                     if fetched_any and not (cache_dir / f"{paper.arxiv_id}.pdf").exists():
                         time.sleep(interval)
-                    saved_paths.append(download_paper_pdf(item, dest_dir, cache_dir))
+                    try:
+                        saved_paths.append(download_paper_pdf(item, dest_dir, cache_dir))
+                    except httpx.HTTPStatusError:
+                        failed_ids.append(paper.arxiv_id)
                     fetched_any = True
-                self._result_queue.put(("pdf_batch_success", (saved_paths, skipped_count)))
+                self._result_queue.put(("pdf_batch_success", (saved_paths, skipped_count, failed_ids)))
             except Exception as exc:
-                self._result_queue.put(("error", format_friendly_error(exc)))
+                self._result_queue.put(("pdf_error", format_friendly_error(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
 

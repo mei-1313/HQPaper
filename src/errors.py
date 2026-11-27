@@ -38,7 +38,13 @@ def format_friendly_error(exc: Exception) -> str:
     ):
         return (
             "Gemini APIキーが未設定または無効です。"
-            "右上の「API設定」から正しい GEMINI_API_KEY を設定してください。"
+            "右上の「APIキー設定」から正しい GEMINI_API_KEY を設定してください。"
+        )
+
+    if _matches_any(message, ("404", "not found")):
+        return (
+            "論文の PDF が arXiv 上に見つかりませんでした（404 Not Found）。"
+            "取り下げられた論文、または PDF 未公開の可能性があります。"
         )
 
     if _matches_any(

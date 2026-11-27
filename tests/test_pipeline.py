@@ -699,6 +699,7 @@ def test_friendly_error_formatting_and_gui_display(tmp_path: Path) -> None:
     assert "API" in format_friendly_error(ValueError("API_KEY_INVALID"))
     assert "上限" in format_friendly_error(RuntimeError("429 RESOURCE_EXHAUSTED"))
     assert "ネットワーク" in format_friendly_error(TimeoutError("timed out"))
+    assert "404 Not Found" in format_friendly_error(Exception("Client error '404 Not Found'"))
     assert "中止" in format_friendly_error(SearchCancelledError("cancelled"))
 
     cfg_file = tmp_path / "config.yaml"
