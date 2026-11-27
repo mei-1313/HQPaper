@@ -398,6 +398,7 @@ def test_estimate_run_cost_and_time_updates() -> None:
     try:
         app = HQPaperApp(root)
         assert app.query_var.get() == ""
+        assert app.export_dir_button.cget("text") == "保存フォルダ設定"
         assert "最大3件" in app.estimate_var.get()
         app.max_results_var.set("10")
         assert "最大10件" in app.estimate_var.get()
@@ -406,3 +407,15 @@ def test_estimate_run_cost_and_time_updates() -> None:
         assert app.progress_var.get() == 0
     finally:
         root.destroy()
+
+
+def test_save_export_dir_to_config(tmp_path: Path) -> None:
+    from src.config import load_config
+    from src.gui import save_export_dir_to_config
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("max_results: 3\n", encoding="utf-8")
+    target_dir = str(tmp_path / "saved_pdfs")
+    save_export_dir_to_config(cfg_file, target_dir)
+    loaded = load_config(cfg_file)
+    assert loaded.paths.export_dir == target_dir

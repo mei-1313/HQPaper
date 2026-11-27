@@ -15,6 +15,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import httpx
+import yaml
 
 from src.config import load_config, load_secrets
 from src.main import run_pipeline
@@ -138,6 +139,22 @@ def save_env_secrets(env_path: Path, updates: dict[str, str]) -> None:
             os.environ.pop(key, None)
 
 
+def save_export_dir_to_config(config_path: Path, export_dir: str) -> None:
+    """Persist the selected PDF export directory into config.yaml."""
+    raw: dict[str, object] = {}
+    if config_path.exists():
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    paths_section = raw.get("paths")
+    if not isinstance(paths_section, dict):
+        paths_section = {}
+        raw["paths"] = paths_section
+    paths_section["export_dir"] = export_dir
+    config_path.write_text(
+        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+
 def download_paper_pdf(
     item: EvaluatedPaper,
     dest_dir: Path,
@@ -179,6 +196,7 @@ class HQPaperApp:
 
         self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self._evaluated_papers: tuple[EvaluatedPaper, ...] = ()
+        self._export_dir: str = self.config.paths.export_dir
         self._is_running = False
         self._link_counter = 0
 
@@ -230,6 +248,34 @@ class HQPaperApp:
             cursor="hand2",
         )
         self.settings_button.pack(side=tk.RIGHT)
+
+        self.export_dir_button = tk.Button(
+            title_row,
+            text="保存フォルダ設定",
+            command=self.select_export_dir,
+            font=("Sans", 10, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_WHITE,
+            activebackground=COLOR_SURFACE,
+            activeforeground=COLOR_BLACK,
+            relief=tk.SOLID,
+            bd=1,
+            padx=12,
+            pady=5,
+            cursor="hand2",
+        )
+        self.export_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
+
+        self.export_dir_var = tk.StringVar()
+        self._refresh_export_dir_label()
+        tk.Label(
+            header,
+            textvariable=self.export_dir_var,
+            font=("Sans", 8),
+            fg=COLOR_MUTED,
+            bg=COLOR_BG,
+            anchor=tk.E,
+        ).pack(fill=tk.X, pady=(4, 0))
 
         # Red accent divider
         tk.Frame(self.root, bg=COLOR_RED, height=3).pack(fill=tk.X, padx=24)
@@ -632,8 +678,38 @@ class HQPaperApp:
 
         self.result_text.configure(state=tk.DISABLED)
 
+    def _refresh_export_dir_label(self) -> None:
+        if self._export_dir:
+            self.export_dir_var.set(f"PDF保存先: {self._export_dir}")
+        else:
+            self.export_dir_var.set("PDF保存先: 未設定（保存時にフォルダを選択）")
+
+    def select_export_dir(self) -> None:
+        initial = self._export_dir if self._export_dir and Path(self._export_dir).exists() else None
+        chosen = filedialog.askdirectory(
+            title="論文 PDF の保存先フォルダを選択",
+            initialdir=initial,
+        )
+        if not chosen:
+            return
+        self._export_dir = chosen
+        save_export_dir_to_config(Path(self.config_path), chosen)
+        self._refresh_export_dir_label()
+        self.status_var.set(f"PDF保存先フォルダを設定しました: {chosen}")
+
+    def _resolve_export_dir(self, dialog_title: str) -> Path | None:
+        if self._export_dir:
+            return Path(self._export_dir)
+        chosen = filedialog.askdirectory(title=dialog_title)
+        if not chosen:
+            return None
+        self._export_dir = chosen
+        save_export_dir_to_config(Path(self.config_path), chosen)
+        self._refresh_export_dir_label()
+        return Path(chosen)
+
     def download_single_pdf(self, item: EvaluatedPaper) -> None:
-        dest_dir = filedialog.askdirectory(title="論文 PDF の保存先フォルダを選択")
+        dest_dir = self._resolve_export_dir("論文 PDF の保存先フォルダを選択")
         if not dest_dir:
             return
 
@@ -642,7 +718,7 @@ class HQPaperApp:
 
         def worker() -> None:
             try:
-                saved = download_paper_pdf(item, Path(dest_dir), cache_dir)
+                saved = download_paper_pdf(item, dest_dir, cache_dir)
                 self._result_queue.put(("pdf_single_success", saved))
             except Exception as exc:
                 self._result_queue.put(("error", str(exc)))
@@ -654,7 +730,7 @@ class HQPaperApp:
             messagebox.showinfo("情報", "保存できる検索結果がまだありません。")
             return
 
-        dest_dir = filedialog.askdirectory(title="論文 PDF の一括保存先フォルダを選択")
+        dest_dir = self._resolve_export_dir("論文 PDF の一括保存先フォルダを選択")
         if not dest_dir:
             return
 
@@ -672,7 +748,7 @@ class HQPaperApp:
                         continue
                     if idx > 0 and not (cache_dir / f"{item.filtered_paper.paper.arxiv_id}.pdf").exists():
                         time.sleep(interval)
-                    saved_paths.append(download_paper_pdf(item, Path(dest_dir), cache_dir))
+                    saved_paths.append(download_paper_pdf(item, dest_dir, cache_dir))
                 self._result_queue.put(("pdf_batch_success", saved_paths))
             except Exception as exc:
                 self._result_queue.put(("error", str(exc)))

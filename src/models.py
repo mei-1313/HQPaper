@@ -37,6 +37,7 @@ class PathsConfig(FrozenModel):
     db_path: str = "data/papers.db"
     pdf_dir: str = "data/pdfs"
     report_dir: str = "reports"
+    export_dir: str = ""
 
 
 class AppConfig(FrozenModel):
