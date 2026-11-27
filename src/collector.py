@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timezone
+from pathlib import Path
 import arxiv
 
 from src.models import RawPaper, SearchQueryPlan
+
+_ARXIV_ID_PREFIX_RE = re.compile(r"^(\d{4}\.\d{4,5})(?:v\d+)?(?:_|$)")
+
+
+def collect_existing_arxiv_ids_in_dir(folder: str | Path | None) -> frozenset[str]:
+    """Scan a folder for saved PDF files and extract their canonical arXiv IDs."""
+    if not folder:
+        return frozenset()
+    dir_path = Path(folder)
+    if not dir_path.exists() or not dir_path.is_dir():
+        return frozenset()
+
+    ids: set[str] = set()
+    for pdf_file in dir_path.glob("*.pdf"):
+        match = _ARXIV_ID_PREFIX_RE.match(pdf_file.stem)
+        if match:
+            ids.add(match.group(1))
+    return frozenset(ids)
 
 
 def normalize_arxiv_id(entry_id: str) -> str:

@@ -9,7 +9,11 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.collector import collect_arxiv_papers, exclude_seen_papers
+from src.collector import (
+    collect_arxiv_papers,
+    collect_existing_arxiv_ids_in_dir,
+    exclude_seen_papers,
+)
 from src.config import load_config, load_secrets
 from src.evaluator import evaluate_papers
 from src.filter import enrich_and_filter_papers
@@ -27,6 +31,7 @@ async def run_pipeline(
     save_report: bool = True,
     progress_callback: Callable[[int, str], None] | None = None,
     top_k: int | None = None,
+    skip_existing_dir: str | Path | None = None,
 ) -> tuple[Path | None, tuple[EvaluatedPaper, ...]]:
     """Execute the full 3-stage pipeline and return the report path and results."""
     if not secrets.gemini_api_key:
@@ -40,6 +45,12 @@ async def run_pipeline(
 
     init_db(config.paths.db_path)
     seen_ids = fetch_seen_ids(config.paths.db_path) if use_cache else frozenset()
+    saved_dir_ids = (
+        collect_existing_arxiv_ids_in_dir(skip_existing_dir)
+        if skip_existing_dir is not None
+        else frozenset()
+    )
+    excluded_ids = seen_ids | saved_dir_ids
 
     # Stage 0: Translate Japanese prompt to structured arXiv query
     _notify(5, "Gemini で検索クエリを生成中...")
@@ -51,7 +62,7 @@ async def run_pipeline(
         config.models.query_builder,
     )
 
-    # Stage 1: Collect arXiv papers and exclude cached IDs
+    # Stage 1: Collect arXiv papers and exclude skipped IDs
     _notify(15, "arXiv から論文を収集中...")
     raw_papers = await asyncio.to_thread(
         collect_arxiv_papers,
@@ -59,7 +70,7 @@ async def run_pipeline(
         config.max_results,
         config.request_interval_seconds,
     )
-    candidate_papers = exclude_seen_papers(raw_papers, seen_ids)
+    candidate_papers = exclude_seen_papers(raw_papers, excluded_ids)
 
     # Stage 2: Quantitative metadata enrichment and filtering
     _notify(25, f"定量フィルタリング開始 ({len(candidate_papers)}件)...")

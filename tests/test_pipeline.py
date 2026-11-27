@@ -399,6 +399,8 @@ def test_estimate_run_cost_and_time_updates() -> None:
         app = HQPaperApp(root)
         assert app.query_var.get() == ""
         assert app.export_dir_button.cget("text") == "保存フォルダ設定"
+        assert app.skip_saved_check.cget("text") == "保存フォルダに存在する論文はスキップ"
+        assert app.skip_saved_var.get() is True
         assert "上位3件表示 / 候補9件調査" in app.estimate_var.get()
         app.max_results_var.set("10")
         assert "上位10件表示 / 候補20件調査" in app.estimate_var.get()
@@ -419,3 +421,14 @@ def test_save_export_dir_to_config(tmp_path: Path) -> None:
     save_export_dir_to_config(cfg_file, target_dir)
     loaded = load_config(cfg_file)
     assert loaded.paths.export_dir == target_dir
+
+
+def test_collect_existing_arxiv_ids_in_dir(tmp_path: Path) -> None:
+    from src.collector import collect_existing_arxiv_ids_in_dir
+
+    (tmp_path / "2611.30584_Do_Candlestick_Charts.pdf").write_bytes(b"%PDF")
+    (tmp_path / "2501.12345v2.pdf").write_bytes(b"%PDF")
+    (tmp_path / "notes.txt").write_text("ignore", encoding="utf-8")
+
+    ids = collect_existing_arxiv_ids_in_dir(tmp_path)
+    assert ids == frozenset({"2611.30584", "2501.12345"})

@@ -346,18 +346,18 @@ class HQPaperApp:
         )
         self.count_spinbox.pack(side=tk.LEFT, padx=(6, 16))
 
-        self.no_cache_var = tk.BooleanVar(value=False)
-        self.no_cache_check = tk.Checkbutton(
+        self.skip_saved_var = tk.BooleanVar(value=True)
+        self.skip_saved_check = tk.Checkbutton(
             action_row,
-            text="既読キャッシュを無視",
-            variable=self.no_cache_var,
+            text="保存フォルダに存在する論文はスキップ",
+            variable=self.skip_saved_var,
             font=("Sans", 10),
             fg=COLOR_BLACK,
             bg=COLOR_SURFACE,
             activebackground=COLOR_SURFACE,
             selectcolor=COLOR_WHITE,
         )
-        self.no_cache_check.pack(side=tk.LEFT)
+        self.skip_saved_check.pack(side=tk.LEFT)
 
         self.download_button = tk.Button(
             action_row,
@@ -504,7 +504,7 @@ class HQPaperApp:
         config = load_config(self.config_path).model_copy(update={"max_results": fetch_count})
         self.config = config
         secrets = load_secrets(self.env_path)
-        use_cache = not self.no_cache_var.get()
+        skip_dir = self._export_dir if (self.skip_saved_var.get() and self._export_dir) else None
 
         def on_progress(pct: int, msg: str) -> None:
             self._result_queue.put(("progress", (pct, msg)))
@@ -516,10 +516,11 @@ class HQPaperApp:
                         query_ja=query_ja,
                         config=config,
                         secrets=secrets,
-                        use_cache=use_cache,
+                        use_cache=False,
                         save_report=False,
                         progress_callback=on_progress,
                         top_k=target_count,
+                        skip_existing_dir=skip_dir,
                     )
                 )
                 self._result_queue.put(("search_success", evaluated))
