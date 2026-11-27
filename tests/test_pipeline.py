@@ -224,3 +224,53 @@ async def test_run_pipeline_end_to_end_mocked(tmp_path: Path) -> None:
     assert report_path.exists()
     assert len(results) == 1
     assert "2601.11111" in fetch_seen_ids(cfg.paths.db_path)
+
+
+def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
+    import tkinter as tk
+    from src.gui import DEFAULT_MAX_RESULTS, HQPaperApp, download_paper_pdf, sanitize_filename
+
+    assert sanitize_filename("A / B: Test?", "2601.22222") == "2601.22222_A_B_Test.pdf"
+
+    item = EvaluatedPaper(
+        filtered_paper=FilteredPaper(
+            paper=_sample_paper("2601.22222"),
+            metadata=PaperMetadata(has_code_url=True, code_urls=("https://github.com/a/b",)),
+            decision=FilterDecision(passed=True, reasons=("Condition C",)),
+        ),
+        evaluation=PaperEvaluation(
+            relevance_score=9,
+            novelty_score=8,
+            rigor_score=8,
+            summary_ja="テスト要約です。",
+            key_contributions=("貢献A",),
+            is_recommended=True,
+        ),
+    )
+
+    # Test PDF copy from local cache
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "2601.22222.pdf").write_bytes(b"%PDF-1.4 dummy")
+    dest_dir = tmp_path / "out"
+    saved = download_paper_pdf(item, dest_dir, cache_dir)
+    assert saved.exists()
+    assert saved.read_bytes() == b"%PDF-1.4 dummy"
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = HQPaperApp(root)
+        assert app.max_results_var.get() == str(DEFAULT_MAX_RESULTS)
+        assert DEFAULT_MAX_RESULTS == 5
+        assert app.search_button.cget("text") == "検索を実行"
+        assert app.download_button.cget("text") == "PDFを一括保存"
+
+        app._render_results((item,))
+        content = app.result_text.get("1.0", tk.END)
+        assert "Physical AI Policy Learning" in content
+        assert "arXivページを開く" in content
+        assert "ブラウザでPDFを開く" in content
+        assert "テスト要約です。" in content
+    finally:
+        root.destroy()

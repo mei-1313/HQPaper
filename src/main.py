@@ -23,7 +23,8 @@ async def run_pipeline(
     config: AppConfig,
     secrets: EnvSecrets,
     use_cache: bool = True,
-) -> tuple[Path, tuple[EvaluatedPaper, ...]]:
+    save_report: bool = True,
+) -> tuple[Path | None, tuple[EvaluatedPaper, ...]]:
     """Execute the full 3-stage pipeline and return the report path and results."""
     if not secrets.gemini_api_key:
         raise ValueError(
@@ -75,6 +76,9 @@ async def run_pipeline(
 
     for item in evaluated_papers:
         save_evaluated_paper(config.paths.db_path, item)
+
+    if not save_report:
+        return None, evaluated_papers
 
     now = datetime.now(timezone.utc)
     markdown = render_markdown_report(

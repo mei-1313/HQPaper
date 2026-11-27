@@ -55,6 +55,16 @@ OPENALEX_EMAIL=
 
 ### 使い方
 
+#### デスクトップ GUI で実行
+
+```bash
+.venv/bin/python -m src.gui
+```
+
+白地に赤・黒を基調としたウィンドウが起動し、日本語の検索文入力・検索数指定（デフォルト `5`）・検索実行・結果表示・論文ごとのリンククリック／個別 PDF 保存・全論文の PDF 一括保存が行えます（GUI 実行時は `.md` レポートファイルは保存しません）。
+
+#### CLI で実行
+
 コマンドライン引数に日本語の検索文を渡して実行します。
 
 ```bash
@@ -143,6 +153,16 @@ OPENALEX_EMAIL=
 ```
 
 ### Usage
+
+#### Desktop GUI
+
+```bash
+.venv/bin/python -m src.gui
+```
+
+Launches a desktop window (white, red, and black theme) with a Japanese query input, result count selector (default `5`), search button, results viewer, clickable arXiv/PDF links, per-paper PDF save buttons, and a batch PDF download button (Markdown report files are not saved in GUI mode).
+
+#### CLI
 
 Pass a Japanese natural-language query via the CLI:
 

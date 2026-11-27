@@ -1,0 +1,538 @@
+"""Desktop GUI application for HQPaper (White, Red, and Black theme)."""
+
+from __future__ import annotations
+
+import asyncio
+import queue
+import re
+import shutil
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox, scrolledtext
+
+import httpx
+
+from src.config import load_config, load_secrets
+from src.main import run_pipeline
+from src.models import AppConfig, EvaluatedPaper
+
+# Color palette: White base, Black text/frames, Red primary accents
+COLOR_BG = "#FFFFFF"
+COLOR_SURFACE = "#F8F8F8"
+COLOR_BLACK = "#111111"
+COLOR_MUTED = "#555555"
+COLOR_BORDER = "#DCDCDC"
+COLOR_RED = "#D92027"
+COLOR_RED_HOVER = "#B71C1C"
+COLOR_WHITE = "#FFFFFF"
+
+DEFAULT_MAX_RESULTS = 5
+
+
+def sanitize_filename(title: str, arxiv_id: str) -> str:
+    """Pure function generating a safe PDF filename from arXiv ID and paper title."""
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", title).strip("_")
+    short_title = cleaned[:60] if cleaned else "paper"
+    return f"{arxiv_id}_{short_title}.pdf"
+
+
+def download_paper_pdf(
+    item: EvaluatedPaper,
+    dest_dir: Path,
+    cache_dir: Path,
+) -> Path:
+    """Save a single paper's PDF to dest_dir, reusing local cache when available."""
+    paper = item.filtered_paper.paper
+    if not paper.pdf_url:
+        raise ValueError(f"{paper.arxiv_id} の PDF URL が見つかりません。")
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = dest_dir / sanitize_filename(paper.title, paper.arxiv_id)
+    cached_path = cache_dir / f"{paper.arxiv_id}.pdf"
+
+    if cached_path.exists():
+        shutil.copy2(cached_path, dest_path)
+        return dest_path
+
+    with httpx.Client(timeout=60.0, follow_redirects=True) as client:
+        resp = client.get(paper.pdf_url)
+        resp.raise_for_status()
+        dest_path.write_bytes(resp.content)
+    return dest_path
+
+
+class HQPaperApp:
+    """Tkinter desktop GUI for searching, evaluating, and downloading arXiv PDFs."""
+
+    def __init__(
+        self,
+        root: tk.Tk,
+        config_path: str = "config.yaml",
+        env_path: str = ".env",
+    ) -> None:
+        self.root = root
+        self.config_path = config_path
+        self.env_path = env_path
+        self.config: AppConfig = load_config(config_path)
+
+        self._result_queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._evaluated_papers: tuple[EvaluatedPaper, ...] = ()
+        self._is_running = False
+        self._link_counter = 0
+
+        self._configure_window()
+        self._build_ui()
+        self.root.after(150, self._poll_queue)
+
+    def _configure_window(self) -> None:
+        self.root.title("HQPaper - Gemini arXiv Curator")
+        self.root.geometry("960x760")
+        self.root.minsize(780, 600)
+        self.root.configure(bg=COLOR_BG)
+
+    def _build_ui(self) -> None:
+        # Header
+        header = tk.Frame(self.root, bg=COLOR_BG, padx=24, pady=16)
+        header.pack(fill=tk.X)
+
+        title_row = tk.Frame(header, bg=COLOR_BG)
+        title_row.pack(fill=tk.X)
+        tk.Label(
+            title_row,
+            text="HQPaper",
+            font=("Sans", 20, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_BG,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            title_row,
+            text="  |  Gemini-Powered arXiv Curator",
+            font=("Sans", 11),
+            fg=COLOR_MUTED,
+            bg=COLOR_BG,
+        ).pack(side=tk.LEFT, pady=(6, 0))
+
+        # Red accent divider
+        tk.Frame(self.root, bg=COLOR_RED, height=3).pack(fill=tk.X, padx=24)
+
+        # Search controls card
+        controls = tk.Frame(
+            self.root,
+            bg=COLOR_SURFACE,
+            padx=20,
+            pady=16,
+            highlightbackground=COLOR_BORDER,
+            highlightthickness=1,
+        )
+        controls.pack(fill=tk.X, padx=24, pady=(16, 12))
+
+        tk.Label(
+            controls,
+            text="検索したい論文の内容（日本語の文章で入力）",
+            font=("Sans", 10, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_SURFACE,
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        self.query_var = tk.StringVar(value=self.config.default_query)
+        self.query_entry = tk.Entry(
+            controls,
+            textvariable=self.query_var,
+            font=("Sans", 12),
+            fg=COLOR_BLACK,
+            bg=COLOR_WHITE,
+            insertbackground=COLOR_RED,
+            relief=tk.SOLID,
+            bd=1,
+        )
+        self.query_entry.pack(fill=tk.X, ipady=7)
+        self.query_entry.bind("<Return>", lambda _event: self.start_search())
+
+        # Options & action buttons row
+        action_row = tk.Frame(controls, bg=COLOR_SURFACE)
+        action_row.pack(fill=tk.X, pady=(12, 0))
+
+        tk.Label(
+            action_row,
+            text="検索数:",
+            font=("Sans", 10, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_SURFACE,
+        ).pack(side=tk.LEFT)
+
+        self.max_results_var = tk.StringVar(value=str(DEFAULT_MAX_RESULTS))
+        self.count_spinbox = tk.Spinbox(
+            action_row,
+            from_=1,
+            to=50,
+            width=5,
+            textvariable=self.max_results_var,
+            font=("Sans", 11),
+            fg=COLOR_BLACK,
+            bg=COLOR_WHITE,
+            relief=tk.SOLID,
+            bd=1,
+        )
+        self.count_spinbox.pack(side=tk.LEFT, padx=(6, 16))
+
+        self.no_cache_var = tk.BooleanVar(value=False)
+        self.no_cache_check = tk.Checkbutton(
+            action_row,
+            text="既読キャッシュを無視",
+            variable=self.no_cache_var,
+            font=("Sans", 10),
+            fg=COLOR_BLACK,
+            bg=COLOR_SURFACE,
+            activebackground=COLOR_SURFACE,
+            selectcolor=COLOR_WHITE,
+        )
+        self.no_cache_check.pack(side=tk.LEFT)
+
+        self.download_button = tk.Button(
+            action_row,
+            text="PDFを一括保存",
+            command=self.download_all_pdfs,
+            font=("Sans", 10, "bold"),
+            fg=COLOR_WHITE,
+            bg=COLOR_BLACK,
+            activebackground="#333333",
+            activeforeground=COLOR_WHITE,
+            relief=tk.FLAT,
+            padx=16,
+            pady=7,
+            cursor="hand2",
+            state=tk.DISABLED,
+        )
+        self.download_button.pack(side=tk.RIGHT, padx=(8, 0))
+
+        self.search_button = tk.Button(
+            action_row,
+            text="検索を実行",
+            command=self.start_search,
+            font=("Sans", 10, "bold"),
+            fg=COLOR_WHITE,
+            bg=COLOR_RED,
+            activebackground=COLOR_RED_HOVER,
+            activeforeground=COLOR_WHITE,
+            relief=tk.FLAT,
+            padx=20,
+            pady=7,
+            cursor="hand2",
+        )
+        self.search_button.pack(side=tk.RIGHT)
+
+        # Status bar
+        status_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24)
+        status_frame.pack(fill=tk.X, pady=(0, 6))
+
+        self.status_var = tk.StringVar(value="待機中: 検索文を入力して「検索を実行」を押してください。")
+        self.status_label = tk.Label(
+            status_frame,
+            textvariable=self.status_var,
+            font=("Sans", 10),
+            fg=COLOR_MUTED,
+            bg=COLOR_BG,
+            anchor=tk.W,
+        )
+        self.status_label.pack(fill=tk.X)
+
+        # Results display area
+        results_frame = tk.Frame(self.root, bg=COLOR_BG, padx=24, pady=4)
+        results_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
+
+        tk.Label(
+            results_frame,
+            text="検索結果",
+            font=("Sans", 11, "bold"),
+            fg=COLOR_BLACK,
+            bg=COLOR_BG,
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        self.result_text = scrolledtext.ScrolledText(
+            results_frame,
+            wrap=tk.WORD,
+            font=("Sans", 10),
+            fg=COLOR_BLACK,
+            bg=COLOR_WHITE,
+            relief=tk.SOLID,
+            bd=1,
+            padx=14,
+            pady=12,
+            state=tk.DISABLED,
+        )
+        self.result_text.pack(fill=tk.BOTH, expand=True)
+
+        # Configure text tags
+        self.result_text.tag_configure("title", font=("Sans", 12, "bold"), foreground=COLOR_BLACK)
+        self.result_text.tag_configure("black_bold", font=("Sans", 10, "bold"), foreground=COLOR_BLACK)
+        self.result_text.tag_configure("red_bold", font=("Sans", 10, "bold"), foreground=COLOR_RED)
+        self.result_text.tag_configure("red", font=("Sans", 10), foreground=COLOR_RED)
+        self.result_text.tag_configure("meta", font=("Sans", 9, "bold"), foreground=COLOR_MUTED)
+        self.result_text.tag_configure("muted", font=("Sans", 9), foreground=COLOR_MUTED)
+        self.result_text.tag_configure("body", font=("Sans", 10), foreground=COLOR_BLACK)
+        self.result_text.tag_configure("border", font=("Sans", 9), foreground=COLOR_BORDER)
+
+    def start_search(self) -> None:
+        if self._is_running:
+            return
+
+        query_ja = self.query_var.get().strip()
+        if not query_ja:
+            messagebox.showwarning("入力エラー", "検索したい文章を入力してください。")
+            return
+
+        try:
+            max_results = int(self.max_results_var.get())
+            if max_results < 1 or max_results > 50:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("入力エラー", "検索数は 1〜50 の整数で指定してください。")
+            return
+
+        self._is_running = True
+        self.search_button.configure(state=tk.DISABLED, text="検索中...")
+        self.download_button.configure(state=tk.DISABLED)
+        self.status_var.set("実行中: Gemini で検索クエリを生成し、論文を収集・評価しています...")
+        self._set_plain_message("論文を収集・評価しています。完了までしばらくお待ちください...\n", "muted")
+
+        config = load_config(self.config_path).model_copy(update={"max_results": max_results})
+        self.config = config
+        secrets = load_secrets(self.env_path)
+        use_cache = not self.no_cache_var.get()
+
+        def worker() -> None:
+            try:
+                _, evaluated = asyncio.run(
+                    run_pipeline(
+                        query_ja=query_ja,
+                        config=config,
+                        secrets=secrets,
+                        use_cache=use_cache,
+                        save_report=False,
+                    )
+                )
+                self._result_queue.put(("search_success", evaluated))
+            except Exception as exc:
+                self._result_queue.put(("error", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll_queue(self) -> None:
+        try:
+            while True:
+                kind, payload = self._result_queue.get_nowait()
+
+                if kind == "search_success":
+                    self._is_running = False
+                    self.search_button.configure(state=tk.NORMAL, text="検索を実行")
+                    evaluated: tuple[EvaluatedPaper, ...] = payload  # type: ignore[assignment]
+                    self._evaluated_papers = evaluated
+                    if evaluated:
+                        self.download_button.configure(state=tk.NORMAL)
+
+                    rec_count = sum(1 for e in evaluated if e.evaluation.is_recommended)
+                    self.status_var.set(
+                        f"完了: {len(evaluated)}件を評価し、{rec_count}件を推奨しました。"
+                    )
+                    self._render_results(evaluated)
+
+                elif kind == "pdf_batch_success":
+                    saved_paths: list[Path] = payload  # type: ignore[assignment]
+                    self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    self.status_var.set(f"{len(saved_paths)}件の PDF を保存しました。")
+                    messagebox.showinfo(
+                        "保存完了",
+                        f"{len(saved_paths)}件の論文 PDF を保存しました。",
+                    )
+
+                elif kind == "pdf_single_success":
+                    saved_path: Path = payload  # type: ignore[assignment]
+                    self.status_var.set(f"PDF を保存しました: {saved_path}")
+                    messagebox.showinfo("保存完了", f"PDF を保存しました:\n{saved_path}")
+
+                elif kind == "error":
+                    self._is_running = False
+                    self.search_button.configure(state=tk.NORMAL, text="検索を実行")
+                    if self._evaluated_papers:
+                        self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    self.status_var.set(f"エラーが発生しました: {payload}")
+                    self._set_plain_message(f"エラー: {payload}\n", "red_bold")
+                    messagebox.showerror("実行エラー", str(payload))
+        except queue.Empty:
+            pass
+        finally:
+            self.root.after(150, self._poll_queue)
+
+    def _set_plain_message(self, text: str, tag: str) -> None:
+        self.result_text.configure(state=tk.NORMAL)
+        self.result_text.delete("1.0", tk.END)
+        self.result_text.insert(tk.END, text, tag)
+        self.result_text.configure(state=tk.DISABLED)
+
+    def _insert_clickable_link(self, label: str, url: str) -> None:
+        self._link_counter += 1
+        tag_name = f"link_{self._link_counter}"
+        self.result_text.tag_configure(
+            tag_name,
+            font=("Sans", 9, "underline"),
+            foreground=COLOR_RED,
+        )
+        self.result_text.tag_bind(
+            tag_name,
+            "<Button-1>",
+            lambda _e, target=url: webbrowser.open(target),
+        )
+        self.result_text.tag_bind(
+            tag_name,
+            "<Enter>",
+            lambda _e: self.result_text.configure(cursor="hand2"),
+        )
+        self.result_text.tag_bind(
+            tag_name,
+            "<Leave>",
+            lambda _e: self.result_text.configure(cursor=""),
+        )
+        self.result_text.insert(tk.END, label, tag_name)
+
+    def _render_results(self, evaluated_papers: tuple[EvaluatedPaper, ...]) -> None:
+        self.result_text.configure(state=tk.NORMAL)
+        self.result_text.delete("1.0", tk.END)
+        self._link_counter = 0
+
+        if not evaluated_papers:
+            self.result_text.insert(tk.END, "条件に一致する論文が見つかりませんでした。\n", "muted")
+            self.result_text.configure(state=tk.DISABLED)
+            return
+
+        sorted_papers = sorted(
+            evaluated_papers,
+            key=lambda e: (e.evaluation.is_recommended, e.evaluation.relevance_score),
+            reverse=True,
+        )
+
+        for idx, item in enumerate(sorted_papers, start=1):
+            paper = item.filtered_paper.paper
+            ev = item.evaluation
+            meta = item.filtered_paper.metadata
+            decision = item.filtered_paper.decision
+
+            badge = "[推奨] " if ev.is_recommended else "[参考] "
+            self.result_text.insert(
+                tk.END, f"{idx}. {badge}", "red_bold" if ev.is_recommended else "black_bold"
+            )
+            self.result_text.insert(tk.END, f"{paper.title}\n", "title")
+            self.result_text.insert(
+                tk.END,
+                f"   arXiv: {paper.arxiv_id}  |  公開日: {paper.published_at.strftime('%Y-%m-%d')}  |  "
+                f"関連度: {ev.relevance_score}/10  新規性: {ev.novelty_score}/10  妥当性: {ev.rigor_score}/10\n",
+                "meta",
+            )
+            self.result_text.insert(tk.END, "   リンク: ", "muted")
+            self._insert_clickable_link("arXivページを開く", paper.entry_url)
+            if paper.pdf_url:
+                self.result_text.insert(tk.END, "  |  ", "muted")
+                self._insert_clickable_link("ブラウザでPDFを開く", paper.pdf_url)
+                self.result_text.insert(tk.END, "  |  ", "muted")
+                save_btn = tk.Button(
+                    self.result_text,
+                    text="PDFを保存",
+                    command=lambda target=item: self.download_single_pdf(target),
+                    font=("Sans", 9, "bold"),
+                    fg=COLOR_WHITE,
+                    bg=COLOR_BLACK,
+                    activebackground="#333333",
+                    activeforeground=COLOR_WHITE,
+                    relief=tk.FLAT,
+                    padx=8,
+                    pady=2,
+                    cursor="hand2",
+                )
+                self.result_text.window_create(tk.END, window=save_btn)
+            self.result_text.insert(tk.END, "\n", "muted")
+
+            self.result_text.insert(
+                tk.END, f"   通過理由: {', '.join(decision.reasons)}\n", "muted"
+            )
+            if meta.code_urls:
+                self.result_text.insert(
+                    tk.END, f"   コード: {', '.join(meta.code_urls)}\n", "red"
+                )
+
+            self.result_text.insert(tk.END, "\n   【日本語要約】\n", "black_bold")
+            for line in ev.summary_ja.splitlines():
+                self.result_text.insert(tk.END, f"   {line}\n", "body")
+
+            if ev.key_contributions:
+                self.result_text.insert(tk.END, "\n   【主な貢献】\n", "black_bold")
+                for point in ev.key_contributions:
+                    self.result_text.insert(tk.END, f"   ・{point}\n", "body")
+
+            if item.deep_summary_ja:
+                self.result_text.insert(tk.END, "\n   【PDF全文 深掘りレビュー】\n", "red_bold")
+                for line in item.deep_summary_ja.splitlines():
+                    self.result_text.insert(tk.END, f"   {line}\n", "body")
+
+            self.result_text.insert(tk.END, "\n" + "─" * 78 + "\n\n", "border")
+
+        self.result_text.configure(state=tk.DISABLED)
+
+    def download_single_pdf(self, item: EvaluatedPaper) -> None:
+        dest_dir = filedialog.askdirectory(title="論文 PDF の保存先フォルダを選択")
+        if not dest_dir:
+            return
+
+        self.status_var.set(f"ダウンロード中: {item.filtered_paper.paper.arxiv_id}...")
+        cache_dir = Path(self.config.paths.pdf_dir)
+
+        def worker() -> None:
+            try:
+                saved = download_paper_pdf(item, Path(dest_dir), cache_dir)
+                self._result_queue.put(("pdf_single_success", saved))
+            except Exception as exc:
+                self._result_queue.put(("error", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def download_all_pdfs(self) -> None:
+        if not self._evaluated_papers:
+            messagebox.showinfo("情報", "保存できる検索結果がまだありません。")
+            return
+
+        dest_dir = filedialog.askdirectory(title="論文 PDF の一括保存先フォルダを選択")
+        if not dest_dir:
+            return
+
+        self.download_button.configure(state=tk.DISABLED, text="保存中...")
+        self.status_var.set("一括ダウンロード中: 論文 PDF を保存しています...")
+        papers = self._evaluated_papers
+        cache_dir = Path(self.config.paths.pdf_dir)
+        interval = max(self.config.request_interval_seconds, 1.5)
+
+        def worker() -> None:
+            try:
+                saved_paths: list[Path] = []
+                for idx, item in enumerate(papers):
+                    if not item.filtered_paper.paper.pdf_url:
+                        continue
+                    if idx > 0 and not (cache_dir / f"{item.filtered_paper.paper.arxiv_id}.pdf").exists():
+                        time.sleep(interval)
+                    saved_paths.append(download_paper_pdf(item, Path(dest_dir), cache_dir))
+                self._result_queue.put(("pdf_batch_success", saved_paths))
+            except Exception as exc:
+                self._result_queue.put(("error", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
+def main() -> int:
+    root = tk.Tk()
+    HQPaperApp(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

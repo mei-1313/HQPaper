@@ -2,7 +2,7 @@
 default_query: "フィジカルAIに関する論文"
 categories:
   - "cs.AI"
-max_results: 20
+max_results: 5
 request_interval_seconds: 2.0
 
 models:
