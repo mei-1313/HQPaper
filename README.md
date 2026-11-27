@@ -92,7 +92,7 @@ OPENALEX_EMAIL=
 - `request_interval_seconds`: 外部 API へのリクエスト間隔（秒）
 - `models`: クエリ生成・アブストラクト評価・PDF レビューに使用する Gemini モデル名
 - `filter`: `min_h_index`、`min_citations_per_year`、`top_venues`、`top_institutions`、`allow_cold_start_bypass`
-- `evaluation`: PDF 深掘りレビューの対象基準（`min_relevance_for_pdf`, `max_pdf_reviews`）
+- `evaluation`: PDF 深掘りレビューの対象基準（`review_mode`: `"introduction_only"` / `"full_pdf"` / `"abstract_only"`, `min_relevance_for_pdf`, `max_pdf_reviews`）
 - `paths`: SQLite DB・PDF キャッシュ・Markdown レポートの保存先
 
 ### テスト
@@ -191,7 +191,7 @@ If omitted, `default_query` from `config.yaml` is used:
 - `request_interval_seconds`: Polite delay between external API calls (seconds)
 - `models`: Gemini model names for query building, abstract evaluation, and PDF review
 - `filter`: Thresholds for `min_h_index`, `min_citations_per_year`, `top_venues`, `top_institutions`, and `allow_cold_start_bypass`
-- `evaluation`: Criteria for PDF deep review (`min_relevance_for_pdf`, `max_pdf_reviews`)
+- `evaluation`: Criteria for PDF review (`review_mode`: `"introduction_only"` / `"full_pdf"` / `"abstract_only"`, `min_relevance_for_pdf`, `max_pdf_reviews`)
 - `paths`: Output paths for SQLite DB, cached PDFs, and Markdown reports
 
 ### Testing

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import re
 from pathlib import Path
 import httpx
 from google import genai
 from google.genai import types
+from pypdf import PdfReader
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from src.models import (
@@ -71,6 +74,69 @@ def _download_pdf_sync(pdf_url: str, dest_path: Path) -> bytes:
         return resp.content
 
 
+_INTRO_START_RE = re.compile(
+    r"(?im)^(?:\s*(?:1|I)\.?\s+)?introduction\b"
+)
+_NEXT_SECTION_RE = re.compile(
+    r"(?im)^\s*(?:(?:2|II)\.?\s+[A-Z]|related\s+work\b|background\b|preliminaries\b|method(?:ology)?\b|approach\b)"
+)
+
+
+def extract_introduction_text(full_text: str, max_chars: int = 12000) -> str:
+    """Pure function extracting the Introduction section from extracted PDF text."""
+    cleaned = full_text.strip()
+    if not cleaned:
+        return ""
+
+    start_match = _INTRO_START_RE.search(cleaned)
+    if not start_match:
+        return cleaned[:max_chars]
+
+    after_intro = cleaned[start_match.start() :]
+    # Search for the next section heading after the Introduction header line
+    search_offset = start_match.end() - start_match.start()
+    next_match = _NEXT_SECTION_RE.search(after_intro, pos=search_offset)
+    if next_match:
+        section = after_intro[: next_match.start()].strip()
+    else:
+        section = after_intro[:max_chars].strip()
+    return section[:max_chars]
+
+
+def extract_pdf_text_sync(pdf_bytes: bytes, max_pages: int = 5) -> str:
+    """Extract plain text from the first max_pages of a PDF byte buffer."""
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    pages = reader.pages[:max_pages]
+    return "\n".join((page.extract_text() or "") for page in pages)
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1.5, min=2, max=10))
+def _review_introduction_sync(
+    client: genai.Client,
+    model_name: str,
+    intro_text: str,
+    item: FilteredPaper,
+    plan: SearchQueryPlan,
+) -> str:
+    prompt = (
+        "Read the Introduction section extracted from an arXiv paper and produce a concise review in Japanese.\n"
+        f"User's research interest: {plan.original_query_ja}\n"
+        f"Paper title: {item.paper.title}\n\n"
+        f"Introduction text:\n{intro_text}\n\n"
+        "Cover the following points clearly in Markdown bullet points:\n"
+        "1. 解決しようとしている課題と既存研究の限界\n"
+        "2. 提案手法の概要と主な貢献ポイント\n"
+        "3. 学術的記述の厳密性・注意点（過剰な断定や主観的誇張、曖昧な表現の有無）\n"
+        "4. 精読すべきポイント（以降の章で確認すべき点）"
+    )
+    response = client.models.generate_content(
+        model=model_name,
+        contents=prompt,
+        config=types.GenerateContentConfig(temperature=0.2),
+    )
+    return (response.text or "").strip()
+
+
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1.5, min=2, max=10))
 def _deep_review_pdf_sync(
     client: genai.Client,
@@ -125,7 +191,10 @@ async def evaluate_papers(
         )
         evaluated.append(EvaluatedPaper(filtered_paper=item, evaluation=ev))
 
-    # Select top candidates for full PDF deep review
+    if eval_config.review_mode == "abstract_only" or eval_config.max_pdf_reviews <= 0:
+        return tuple(evaluated)
+
+    # Select top candidates for Introduction or full PDF review
     pdf_candidates = sorted(
         (
             e
@@ -151,14 +220,26 @@ async def evaluate_papers(
             _download_pdf_sync, item.filtered_paper.paper.pdf_url, dest
         )
         await asyncio.sleep(interval)
-        deep_summary = await asyncio.to_thread(
-            _deep_review_pdf_sync,
-            client,
-            pdf_model,
-            pdf_bytes,
-            item.filtered_paper,
-            plan,
-        )
+        if eval_config.review_mode == "introduction_only":
+            raw_text = await asyncio.to_thread(extract_pdf_text_sync, pdf_bytes)
+            intro_text = extract_introduction_text(raw_text)
+            deep_summary = await asyncio.to_thread(
+                _review_introduction_sync,
+                client,
+                pdf_model,
+                intro_text,
+                item.filtered_paper,
+                plan,
+            )
+        else:
+            deep_summary = await asyncio.to_thread(
+                _deep_review_pdf_sync,
+                client,
+                pdf_model,
+                pdf_bytes,
+                item.filtered_paper,
+                plan,
+            )
         final_results.append(item.model_copy(update={"deep_summary_ja": deep_summary}))
 
     return tuple(final_results)

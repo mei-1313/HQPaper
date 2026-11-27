@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -27,6 +28,7 @@ class FilterConfig(FrozenModel):
 
 
 class EvaluationConfig(FrozenModel):
+    review_mode: Literal["abstract_only", "introduction_only", "full_pdf"] = "introduction_only"
     min_relevance_for_pdf: int = 7
     max_pdf_reviews: int = 3
 

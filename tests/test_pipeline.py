@@ -333,3 +333,25 @@ def test_evaluator_prompt_includes_academic_style_criteria() -> None:
     assert "hedging" in prompt
     assert "rigor_score" in prompt
     assert "subjective hype" in prompt
+
+
+def test_extract_introduction_text() -> None:
+    from src.evaluator import extract_introduction_text
+
+    sample = (
+        "Title of Paper\n"
+        "Abstract\n"
+        "Short abstract.\n"
+        "1. Introduction\n"
+        "Physical AI is important.\n"
+        "We propose a novel method.\n"
+        "2. Related Work\n"
+        "Previous methods did X.\n"
+    )
+    intro = extract_introduction_text(sample)
+    assert "1. Introduction" in intro
+    assert "Physical AI is important." in intro
+    assert "2. Related Work" not in intro
+
+    fallback = extract_introduction_text("No heading here.\nJust body text.", max_chars=15)
+    assert fallback == "No heading here"
