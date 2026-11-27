@@ -263,6 +263,7 @@ def test_gui_pdf_save_and_app_render(tmp_path: Path) -> None:
         app = HQPaperApp(root)
         assert app.max_results_var.get() == str(DEFAULT_MAX_RESULTS)
         assert DEFAULT_MAX_RESULTS == 5
+        assert float(app.count_spinbox.cget("to")) == 10.0
         assert app.search_button.cget("text") == "検索を実行"
         assert app.download_button.cget("text") == "PDFを一括保存"
 

@@ -220,7 +220,7 @@ class HQPaperApp:
         self.count_spinbox = tk.Spinbox(
             action_row,
             from_=1,
-            to=50,
+            to=10,
             width=5,
             textvariable=self.max_results_var,
             font=("Sans", 11),
@@ -339,10 +339,10 @@ class HQPaperApp:
 
         try:
             max_results = int(self.max_results_var.get())
-            if max_results < 1 or max_results > 50:
+            if max_results < 1 or max_results > 10:
                 raise ValueError
         except ValueError:
-            messagebox.showwarning("入力エラー", "検索数は 1〜50 の整数で指定してください。")
+            messagebox.showwarning("入力エラー", "検索数は 1〜10 の整数で指定してください。")
             return
 
         self._is_running = True
