@@ -103,7 +103,7 @@ def estimate_run_cost_and_time(
 
     return (
         f"目安（上位{k}件表示 / 候補{n}件）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
-        f"Gemini API料金 約${usd_min:.3f}〜${usd_max:.3f}（約{jpy_min}〜{jpy_max}円 / Paid Tier換算・Free Tierは無料）"
+        f"Gemini API料金 約${usd_min:.3f}〜${usd_max:.3f}（約{jpy_min}〜{jpy_max}円）"
     )
 
 
