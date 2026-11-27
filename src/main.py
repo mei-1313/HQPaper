@@ -13,6 +13,7 @@ from pathlib import Path
 from src.collector import (
     collect_arxiv_papers,
     collect_existing_arxiv_ids_in_dir,
+    collect_openalex_papers,
     exclude_seen_papers,
 )
 from src.config import load_config, load_secrets
@@ -74,16 +75,38 @@ async def run_pipeline(
         config.models.query_builder,
     )
 
-    # Stage 1: Collect arXiv papers and exclude skipped IDs
+    # Stage 1: Collect papers (OpenAlex for affiliation queries, arXiv otherwise)
     _check_cancelled()
-    _notify(15, "arXiv から論文を収集中...")
-    fetch_limit = max(config.max_results, 20) if plan.affiliation_constraint else config.max_results
-    raw_papers = await asyncio.to_thread(
-        collect_arxiv_papers,
-        plan,
-        fetch_limit,
-        config.request_interval_seconds,
+    has_affiliation_filter = bool(
+        plan.affiliation_country_code
+        or plan.affiliation_type
+        or plan.affiliation_name
+        or plan.affiliation_constraint
     )
+    if has_affiliation_filter:
+        _notify(15, "OpenAlex から所属条件付きで論文を収集中...")
+        raw_papers = await asyncio.to_thread(
+            collect_openalex_papers,
+            plan,
+            config.max_results,
+            secrets.openalex_email,
+        )
+        if not raw_papers:
+            _notify(18, "arXiv から候補論文を収集中...")
+            raw_papers = await asyncio.to_thread(
+                collect_arxiv_papers,
+                plan,
+                config.max_results,
+                config.request_interval_seconds,
+            )
+    else:
+        _notify(15, "arXiv から論文を収集中...")
+        raw_papers = await asyncio.to_thread(
+            collect_arxiv_papers,
+            plan,
+            config.max_results,
+            config.request_interval_seconds,
+        )
     candidate_papers = exclude_seen_papers(raw_papers, excluded_ids)
 
     # Stage 2: Quantitative metadata enrichment and filtering (skipped in fast_mode)

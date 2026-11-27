@@ -55,8 +55,12 @@ def _build_abstract_prompt(
     paper = item.paper
     reasons = ", ".join(item.decision.reasons)
     aff_block = ""
+    if paper.affiliations:
+        aff_block += f"Author affiliations (OpenAlex): {', '.join(paper.affiliations)}\n"
     if header_text:
-        aff_block = f"First-page author/affiliation header:\n{header_text}\n\n"
+        aff_block += f"First-page author/affiliation header:\n{header_text}\n\n"
+    elif aff_block:
+        aff_block += "\n"
     aff_rule = ""
     if plan.affiliation_constraint:
         aff_rule = (
@@ -247,7 +251,7 @@ async def evaluate_papers(
             if idx > 0:
                 await asyncio.sleep(interval)
             header_text = ""
-            if plan.affiliation_constraint and item.paper.pdf_url:
+            if plan.affiliation_constraint and not item.paper.affiliations and item.paper.pdf_url:
                 try:
                     dest = Path(pdf_dir) / f"{item.paper.arxiv_id}.pdf"
                     pdf_bytes = await asyncio.to_thread(

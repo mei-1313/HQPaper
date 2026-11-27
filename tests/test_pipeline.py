@@ -750,3 +750,32 @@ def test_affiliation_constraint_prompt_and_header_extraction() -> None:
     assert "Japanese company" in prompt
     assert "Preferred Networks, Inc." in prompt
     assert extract_first_page_header(b"not-a-pdf") == ""
+
+
+def test_openalex_work_conversion_and_inverted_index() -> None:
+    from src.collector import _openalex_work_to_raw_paper, reconstruct_abstract_from_inverted_index
+
+    inv = {"Physical": [0], "AI": [1], "for": [2], "robotics.": [3]}
+    assert reconstruct_abstract_from_inverted_index(inv) == "Physical AI for robotics."
+
+    work = {
+        "id": "https://openalex.org/W12345",
+        "title": "Embodied Robot Learning",
+        "publication_date": "2026-11-15",
+        "ids": {"doi": "https://doi.org/10.48550/arxiv.2611.17638"},
+        "abstract_inverted_index": inv,
+        "authorships": [
+            {
+                "author": {"display_name": "Taro Suzuki"},
+                "institutions": [{"display_name": "Sony Group Corporation"}],
+            }
+        ],
+        "primary_location": {
+            "pdf_url": "https://arxiv.org/pdf/2611.17638",
+            "landing_page_url": "https://arxiv.org/abs/2611.17638",
+        },
+    }
+    paper = _openalex_work_to_raw_paper(work)
+    assert paper.arxiv_id == "2611.17638"
+    assert paper.affiliations == ("Sony Group Corporation",)
+    assert paper.abstract == "Physical AI for robotics."

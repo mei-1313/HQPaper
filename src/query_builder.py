@@ -33,6 +33,18 @@ class _GeminiKeywordPayload(FrozenModel):
             "'Toyota or Sony', 'Google DeepMind'). Leave empty if not specified."
         ),
     )
+    affiliation_country_code: str = Field(
+        default="",
+        description="Optional ISO 2-letter country code for author affiliations (e.g., 'JP', 'US'). Leave empty if none.",
+    )
+    affiliation_type: str = Field(
+        default="",
+        description="Optional OpenAlex institution type ('company', 'education', 'facility', 'government', or '').",
+    )
+    affiliation_name: str = Field(
+        default="",
+        description="Optional specific company/university name if named (e.g., 'Google', 'Toyota'). Leave empty if none.",
+    )
     categories: tuple[str, ...] = Field(
         default=("cs.AI",),
         description="1 to 3 most relevant arXiv category codes (e.g., cs.AI, cs.LG, cs.RO, q-fin.TR, q-fin.PM, stat.ML).",
@@ -94,9 +106,12 @@ def build_query_plan(
         "2. Put the core topic/method terms in `keywords` (4 to 8 English terms, e.g., 'candlestick', 'technical analysis', 'technical indicators').\n"
         "3. TOPIC CONSTRAINTS (`constraint_keywords`): If the research subject itself is about a specific market or domain "
         "(e.g., 日本株式市場での研究 -> 'Japan', 'Japanese stock market', 'Nikkei', 'TOPIX'), put those in `constraint_keywords`.\n"
-        "4. AUTHOR/ORGANIZATION CONSTRAINTS (`affiliation_constraint`): If the user asks for papers PUBLISHED BY a specific type of company, "
-        "country's organizations, or institution (e.g., 日本企業の論文, Googleの論文), do NOT put 'Japan' or company names in `constraint_keywords` "
-        "(because arXiv abstracts rarely mention author affiliations). Instead, describe the requirement in `affiliation_constraint` (e.g., 'Japanese company / corporation')."
+        "4. AUTHOR/ORGANIZATION CONSTRAINTS: If the user asks for papers PUBLISHED BY a specific type of company, "
+        "country's organizations, or institution (e.g., 日本企業の論文, 日本の大学の論文, Googleの論文), do NOT put 'Japan' or company names in `constraint_keywords`. "
+        "Instead, fill `affiliation_constraint` (e.g., 'Japanese company') AND set:\n"
+        "   - `affiliation_country_code`: 2-letter ISO code if a country is specified (e.g., 'JP' for Japan, 'US' for US), else ''.\n"
+        "   - `affiliation_type`: 'company' for corporations/firms, 'education' for universities, else ''.\n"
+        "   - `affiliation_name`: specific organization name if explicitly named (e.g., 'Toyota', 'Google'), else ''."
     )
     response = client.models.generate_content(
         model=model_name,
@@ -118,6 +133,9 @@ def build_query_plan(
         keywords=payload.keywords,
         constraint_keywords=payload.constraint_keywords,
         affiliation_constraint=payload.affiliation_constraint.strip(),
+        affiliation_country_code=payload.affiliation_country_code.strip().upper(),
+        affiliation_type=payload.affiliation_type.strip().lower(),
+        affiliation_name=payload.affiliation_name.strip(),
         categories=selected_categories,
         arxiv_query=arxiv_query,
     )

@@ -74,7 +74,19 @@ class SearchQueryPlan(FrozenModel):
     )
     affiliation_constraint: str = Field(
         default="",
-        description="Optional author affiliation/organization constraint (e.g., 'Japanese company', 'Google') checked via PDF header.",
+        description="Optional author affiliation/organization constraint (e.g., 'Japanese company', 'Google').",
+    )
+    affiliation_country_code: str = Field(
+        default="",
+        description="Optional ISO 2-letter country code for author affiliations (e.g., 'JP', 'US').",
+    )
+    affiliation_type: str = Field(
+        default="",
+        description="Optional OpenAlex institution type (e.g., 'company', 'education').",
+    )
+    affiliation_name: str = Field(
+        default="",
+        description="Optional specific organization/company name (e.g., 'Toyota', 'Google').",
     )
     categories: tuple[str, ...] = Field(
         default=("cs.AI",),
@@ -90,6 +102,7 @@ class RawPaper(FrozenModel):
     title: str
     abstract: str
     authors: tuple[str, ...]
+    affiliations: tuple[str, ...] = ()
     published_at: datetime
     categories: tuple[str, ...]
     pdf_url: str

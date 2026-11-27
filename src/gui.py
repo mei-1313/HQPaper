@@ -1048,9 +1048,10 @@ class HQPaperApp:
             btn_row = ctk.CTkFrame(card, fg_color=COLOR_CARD, corner_radius=0)
             btn_row.pack(fill=tk.X, padx=14, pady=(0, 12))
 
+            page_label = "arXivページを開く" if "arxiv.org" in paper.entry_url else "論文ページを開く"
             ctk.CTkButton(
                 btn_row,
-                text="arXivページを開く",
+                text=page_label,
                 command=lambda url=paper.entry_url: webbrowser.open(url),
                 font=self._font(14, bold=True),
                 fg_color=COLOR_WHITE,
