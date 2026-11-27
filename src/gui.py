@@ -22,8 +22,10 @@ import yaml
 
 from src.collector import collect_existing_arxiv_ids_in_dir
 from src.config import load_config, load_secrets
-from src.main import run_pipeline
+from src.errors import format_friendly_error
+from src.main import SearchCancelledError, run_pipeline
 from src.models import AppConfig, EvaluatedPaper
+from src.storage import init_db, load_recent_queries, save_search_history
 
 # Color palette: White base, Black text/frames, Red primary accents
 COLOR_BG = "#FFFFFF"
@@ -37,6 +39,7 @@ COLOR_RED_HOVER = "#B71C1C"
 COLOR_WHITE = "#FFFFFF"
 
 DEFAULT_MAX_RESULTS = 3
+HISTORY_PLACEHOLDER = "履歴から選択..."
 USD_TO_JPY = 150.0
 FLASH_LITE_INPUT_PRICE_PER_M = 0.30
 FLASH_LITE_OUTPUT_PRICE_PER_M = 2.50
@@ -254,11 +257,14 @@ class HQPaperApp:
         self._evaluated_papers: tuple[EvaluatedPaper, ...] = ()
         self._export_dir: str = self.config.paths.export_dir
         self._is_running = False
+        self._cancel_event: threading.Event | None = None
+        self._onboarding_window: ctk.CTkToplevel | None = None
         self._card_widgets: list[ctk.CTkFrame] = []
 
         self._configure_window()
         self._build_ui()
         self.root.after(150, self._poll_queue)
+        self.root.after(200, self._maybe_show_onboarding)
 
     @staticmethod
     def _font(size: int, bold: bool = False) -> ctk.CTkFont:
@@ -389,6 +395,45 @@ class HQPaperApp:
         self.query_entry.pack(fill=tk.X, padx=18)
         self.query_entry.bind("<Return>", lambda _event: self.start_search())
 
+        # Search history row
+        history_row = ctk.CTkFrame(controls, fg_color=COLOR_SURFACE, corner_radius=0)
+        history_row.pack(fill=tk.X, padx=18, pady=(8, 0))
+
+        ctk.CTkLabel(
+            history_row,
+            text="検索履歴:",
+            font=self._font(14, bold=True),
+            text_color=COLOR_MUTED,
+        ).pack(side=tk.LEFT)
+
+        self.history_var = tk.StringVar(value=HISTORY_PLACEHOLDER)
+        history_border = ctk.CTkFrame(
+            history_row,
+            fg_color=COLOR_BLACK,
+            corner_radius=0,
+        )
+        history_border.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
+        self.history_menu = ctk.CTkOptionMenu(
+            history_border,
+            values=[HISTORY_PLACEHOLDER],
+            variable=self.history_var,
+            command=self._on_history_selected,
+            font=self._font(14),
+            fg_color=COLOR_WHITE,
+            button_color="#E5E5E5",
+            button_hover_color="#D0D0D0",
+            text_color=COLOR_BLACK,
+            dropdown_fg_color=COLOR_WHITE,
+            dropdown_text_color=COLOR_BLACK,
+            dropdown_hover_color=COLOR_SURFACE,
+            dropdown_font=self._font(14),
+            height=34,
+            corner_radius=0,
+            dynamic_resizing=False,
+        )
+        self.history_menu.pack(fill=tk.X, padx=1, pady=1)
+        self._refresh_history_menu()
+
         # Options & action buttons row
         action_row = ctk.CTkFrame(controls, fg_color=COLOR_SURFACE, corner_radius=0)
         action_row.pack(fill=tk.X, padx=18, pady=(12, 6))
@@ -469,6 +514,23 @@ class HQPaperApp:
             width=145,
         )
         self.search_button.pack(side=tk.RIGHT)
+
+        self.cancel_button = ctk.CTkButton(
+            action_row,
+            text="検索を中止",
+            command=self.cancel_search,
+            font=self._font(15, bold=True),
+            fg_color=COLOR_WHITE,
+            hover_color=COLOR_SURFACE,
+            text_color=COLOR_RED,
+            border_width=1,
+            border_color=COLOR_RED,
+            corner_radius=8,
+            height=42,
+            width=125,
+            state=tk.DISABLED,
+        )
+        self.cancel_button.pack(side=tk.RIGHT, padx=(0, 8))
 
         self.estimate_var = tk.StringVar()
         self.estimate_label = ctk.CTkLabel(
@@ -603,6 +665,134 @@ class HQPaperApp:
             return
         self.estimate_var.set(estimate_run_cost_and_time(count, self.config, fast_mode=True))
 
+    def _refresh_history_menu(self) -> None:
+        db_path = Path(self.config.paths.db_path)
+        if db_path.exists():
+            init_db(db_path)
+            queries = load_recent_queries(db_path)
+        else:
+            queries = ()
+        if queries:
+            self.history_menu.configure(values=list(queries), state=tk.NORMAL)
+        else:
+            self.history_menu.configure(values=[HISTORY_PLACEHOLDER], state=tk.DISABLED)
+        self.history_var.set(HISTORY_PLACEHOLDER)
+
+    def _on_history_selected(self, selected_query: str) -> None:
+        if not selected_query or selected_query == HISTORY_PLACEHOLDER:
+            return
+        self.query_var.set(selected_query)
+        self.query_entry.focus_set()
+        self.history_var.set(HISTORY_PLACEHOLDER)
+
+    def _maybe_show_onboarding(self) -> ctk.CTkToplevel | None:
+        secrets = load_secrets(self.env_path)
+        if secrets.gemini_api_key:
+            return None
+        return self.open_onboarding_window()
+
+    def open_onboarding_window(self) -> ctk.CTkToplevel:
+        """Show a first-run welcome dialog guiding the user to configure GEMINI_API_KEY."""
+        if self._onboarding_window is not None and self._onboarding_window.winfo_exists():
+            self._onboarding_window.focus_set()
+            return self._onboarding_window
+
+        win = ctk.CTkToplevel(self.root)
+        win.title("HQPaper へようこそ")
+        win.geometry("560x340")
+        win.resizable(False, False)
+        win.configure(fg_color=COLOR_BG)
+        win.transient(self.root)
+        win.grab_set()
+        self._onboarding_window = win
+
+        header = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
+        header.pack(fill=tk.X, padx=22, pady=(18, 10))
+        ctk.CTkLabel(
+            header,
+            text="HQPaper へようこそ",
+            font=self._font(22, bold=True),
+            text_color=COLOR_BLACK,
+            anchor="w",
+        ).pack(fill=tk.X)
+        ctk.CTkFrame(win, fg_color=COLOR_RED, height=2, corner_radius=0).pack(
+            fill=tk.X, padx=22
+        )
+
+        body = ctk.CTkFrame(
+            win,
+            fg_color=COLOR_SURFACE,
+            border_width=1,
+            border_color=COLOR_BORDER,
+            corner_radius=0,
+        )
+        body.pack(fill=tk.BOTH, expand=True, padx=22, pady=14)
+
+        guide_text = (
+            "HQPaper は Gemini API を使って arXiv 論文の検索クエリ生成と\n"
+            "定性評価を行うデスクトップアプリです。\n\n"
+            "はじめに GEMINI_API_KEY が未設定のため、下のボタンから\n"
+            "「APIキー設定」を開いてキーを登録してください。\n"
+            "（右上の「APIキー設定」ボタンからいつでも変更できます）"
+        )
+        ctk.CTkLabel(
+            body,
+            text=guide_text,
+            font=self._font(15),
+            text_color=COLOR_BLACK,
+            anchor="w",
+            justify="left",
+        ).pack(fill=tk.BOTH, expand=True, padx=16, pady=16)
+
+        btn_row = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
+        btn_row.pack(fill=tk.X, padx=22, pady=(0, 18))
+
+        def on_open_settings() -> None:
+            win.destroy()
+            self._onboarding_window = None
+            self.open_settings_window()
+
+        def on_close() -> None:
+            win.destroy()
+            self._onboarding_window = None
+
+        ctk.CTkButton(
+            btn_row,
+            text="あとで設定する",
+            command=on_close,
+            font=self._font(15),
+            fg_color=COLOR_WHITE,
+            hover_color=COLOR_SURFACE,
+            text_color=COLOR_BLACK,
+            border_width=1,
+            border_color=COLOR_BLACK,
+            corner_radius=8,
+            height=40,
+            width=140,
+        ).pack(side=tk.RIGHT, padx=(8, 0))
+
+        ctk.CTkButton(
+            btn_row,
+            text="APIキー設定を開く",
+            command=on_open_settings,
+            font=self._font(15, bold=True),
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            text_color=COLOR_WHITE,
+            corner_radius=8,
+            height=40,
+            width=180,
+        ).pack(side=tk.RIGHT)
+
+        return win
+
+    def cancel_search(self) -> None:
+        if not self._is_running or self._cancel_event is None:
+            return
+        self._cancel_event.set()
+        self.cancel_button.configure(state=tk.DISABLED)
+        self.status_var.set("中止処理中: 現在のステージ完了後に停止します...")
+
     def start_search(self) -> None:
         if self._is_running:
             return
@@ -622,7 +812,9 @@ class HQPaperApp:
 
         fetch_count = compute_candidate_fetch_count(target_count)
         self._is_running = True
+        self._cancel_event = threading.Event()
         self.search_button.configure(state=tk.DISABLED, text="検索中...")
+        self.cancel_button.configure(state=tk.NORMAL)
         self.download_button.configure(state=tk.DISABLED)
         self.progress_var.set(0.0)
         self.status_var.set(f"実行中 (0%): 候補{fetch_count}件の検索を開始しています...")
@@ -630,8 +822,11 @@ class HQPaperApp:
 
         config = load_config(self.config_path).model_copy(update={"max_results": fetch_count})
         self.config = config
+        save_search_history(config.paths.db_path, query_ja)
+        self._refresh_history_menu()
         secrets = load_secrets(self.env_path)
         skip_dir = self._export_dir if (self.skip_saved_var.get() and self._export_dir) else None
+        cancel_event = self._cancel_event
 
         def on_progress(pct: int, msg: str) -> None:
             self._result_queue.put(("progress", (pct, msg)))
@@ -649,11 +844,14 @@ class HQPaperApp:
                         top_k=target_count,
                         skip_existing_dir=skip_dir,
                         fast_mode=True,
+                        cancel_event=cancel_event,
                     )
                 )
                 self._result_queue.put(("search_success", evaluated))
+            except SearchCancelledError as exc:
+                self._result_queue.put(("search_cancelled", format_friendly_error(exc)))
             except Exception as exc:
-                self._result_queue.put(("error", str(exc)))
+                self._result_queue.put(("error", format_friendly_error(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -669,8 +867,10 @@ class HQPaperApp:
 
                 elif kind == "search_success":
                     self._is_running = False
+                    self._cancel_event = None
                     self.progress_var.set(1.0)
                     self.search_button.configure(state=tk.NORMAL, text="検索を実行")
+                    self.cancel_button.configure(state=tk.DISABLED)
                     evaluated: tuple[EvaluatedPaper, ...] = payload  # type: ignore[assignment]
                     self._evaluated_papers = evaluated
                     if evaluated:
@@ -681,6 +881,18 @@ class HQPaperApp:
                         f"完了 (100%): {len(evaluated)}件を表示しました（うち推奨 {rec_count}件）。"
                     )
                     self._render_results(evaluated)
+
+                elif kind == "search_cancelled":
+                    self._is_running = False
+                    self._cancel_event = None
+                    self.progress_var.set(0.0)
+                    self.search_button.configure(state=tk.NORMAL, text="検索を実行")
+                    self.cancel_button.configure(state=tk.DISABLED)
+                    if self._evaluated_papers:
+                        self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    cancel_msg = str(payload)
+                    self.status_var.set(cancel_msg)
+                    self._show_placeholder_message(cancel_msg, text_color=COLOR_MUTED)
 
                 elif kind == "pdf_batch_success":
                     saved_paths, skipped_count = payload  # type: ignore[misc]
@@ -707,7 +919,9 @@ class HQPaperApp:
 
                 elif kind == "error":
                     self._is_running = False
+                    self._cancel_event = None
                     self.search_button.configure(state=tk.NORMAL, text="検索を実行")
+                    self.cancel_button.configure(state=tk.DISABLED)
                     if self._evaluated_papers:
                         self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
                     self.status_var.set(f"エラーが発生しました: {payload}")
@@ -856,7 +1070,7 @@ class HQPaperApp:
                 else:
                     self._result_queue.put(("pdf_single_success", saved))
             except Exception as exc:
-                self._result_queue.put(("error", str(exc)))
+                self._result_queue.put(("error", format_friendly_error(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -893,7 +1107,7 @@ class HQPaperApp:
                     fetched_any = True
                 self._result_queue.put(("pdf_batch_success", (saved_paths, skipped_count)))
             except Exception as exc:
-                self._result_queue.put(("error", str(exc)))
+                self._result_queue.put(("error", format_friendly_error(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
 

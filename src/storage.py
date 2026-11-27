@@ -31,6 +31,15 @@ def init_db(db_path: str | Path) -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS search_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                query_ja TEXT NOT NULL,
+                searched_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
 
 
@@ -93,3 +102,36 @@ def load_recent_recommendations(
             (limit,),
         ).fetchall()
     return tuple(json.loads(row[0]) for row in rows)
+
+
+def save_search_history(db_path: str | Path, query_ja: str) -> None:
+    """Persist a non-empty search query into the search history table."""
+    cleaned = query_ja.strip()
+    if not cleaned:
+        return
+    init_db(db_path)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO search_history (query_ja, searched_at) VALUES (?, ?)",
+            (cleaned, now_iso),
+        )
+        conn.commit()
+
+
+def load_recent_queries(db_path: str | Path, limit: int = 15) -> tuple[str, ...]:
+    """Load recent unique search queries ordered from most recent to oldest."""
+    path = Path(db_path)
+    if not path.exists() or limit <= 0:
+        return ()
+    with sqlite3.connect(path) as conn:
+        rows = conn.execute(
+            """
+            SELECT query_ja FROM search_history
+            GROUP BY query_ja
+            ORDER BY MAX(id) DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return tuple(row[0] for row in rows)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,10 @@ from src.reporter import render_markdown_report, write_markdown_report
 from src.storage import fetch_seen_ids, init_db, save_evaluated_paper
 
 
+class SearchCancelledError(Exception):
+    """Raised when a running paper search pipeline is cancelled by the user."""
+
+
 async def run_pipeline(
     query_ja: str,
     config: AppConfig,
@@ -33,6 +38,7 @@ async def run_pipeline(
     top_k: int | None = None,
     skip_existing_dir: str | Path | None = None,
     fast_mode: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[Path | None, tuple[EvaluatedPaper, ...]]:
     """Execute the full 3-stage pipeline and return the report path and results."""
     if not secrets.gemini_api_key:
@@ -44,6 +50,10 @@ async def run_pipeline(
         if progress_callback:
             progress_callback(pct, msg)
 
+    def _check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise SearchCancelledError("検索がキャンセルされました。")
+
     init_db(config.paths.db_path)
     seen_ids = fetch_seen_ids(config.paths.db_path) if use_cache else frozenset()
     saved_dir_ids = (
@@ -54,6 +64,7 @@ async def run_pipeline(
     excluded_ids = seen_ids | saved_dir_ids
 
     # Stage 0: Translate Japanese prompt to structured arXiv query
+    _check_cancelled()
     _notify(5, "Gemini で検索クエリを生成中...")
     plan = await asyncio.to_thread(
         build_query_plan,
@@ -64,6 +75,7 @@ async def run_pipeline(
     )
 
     # Stage 1: Collect arXiv papers and exclude skipped IDs
+    _check_cancelled()
     _notify(15, "arXiv から論文を収集中...")
     raw_papers = await asyncio.to_thread(
         collect_arxiv_papers,
@@ -74,6 +86,7 @@ async def run_pipeline(
     candidate_papers = exclude_seen_papers(raw_papers, excluded_ids)
 
     # Stage 2: Quantitative metadata enrichment and filtering (skipped in fast_mode)
+    _check_cancelled()
     if fast_mode:
         _notify(50, f"高速モード: 定量フィルタをスキップ ({len(candidate_papers)}件)...")
         filtered_papers = tuple(
@@ -101,6 +114,7 @@ async def run_pipeline(
     passed_count = sum(1 for item in filtered_papers if item.decision.passed)
 
     # Stage 3: Qualitative evaluation and PDF deep review via Gemini
+    _check_cancelled()
     _notify(55, f"Gemini で定性評価開始 (通過 {passed_count}件)...")
     evaluated_papers = await evaluate_papers(
         filtered_papers=filtered_papers,
@@ -114,6 +128,7 @@ async def run_pipeline(
         progress_callback=progress_callback,
     )
 
+    _check_cancelled()
     _notify(98, "結果を保存中...")
     for item in evaluated_papers:
         save_evaluated_paper(config.paths.db_path, item)

@@ -566,3 +566,160 @@ def test_download_paper_pdf_with_status_skips_existing(tmp_path: Path) -> None:
     path, skipped = download_paper_pdf_with_status(item, dest_dir, tmp_path / "cache")
     assert skipped is True
     assert path == existing_file
+
+
+def test_gui_onboarding_dialog_when_api_key_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import customtkinter as ctk
+    from src.gui import HQPaperApp
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("", encoding="utf-8")
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(f"paths:\n  db_path: {tmp_path / 'papers.db'}\n", encoding="utf-8")
+
+    root = ctk.CTk()
+    root.withdraw()
+    try:
+        app = HQPaperApp(root, config_path=str(cfg_file), env_path=str(env_file))
+        win = app._maybe_show_onboarding()
+        assert win is not None
+        assert win.title() == "HQPaper へようこそ"
+        win.destroy()
+
+        env_file.write_text("GEMINI_API_KEY=valid-test-key\n", encoding="utf-8")
+        assert app._maybe_show_onboarding() is None
+    finally:
+        root.destroy()
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_cancel_event(tmp_path: Path) -> None:
+    import threading
+    from src.main import SearchCancelledError
+
+    cfg = AppConfig(
+        request_interval_seconds=0.0,
+        paths=PathsConfig(
+            db_path=str(tmp_path / "papers.db"),
+            pdf_dir=str(tmp_path / "pdfs"),
+            report_dir=str(tmp_path / "reports"),
+        ),
+    )
+    secrets = EnvSecrets(gemini_api_key="dummy-key")
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    with pytest.raises(SearchCancelledError):
+        await run_pipeline(
+            "フィジカルAI",
+            cfg,
+            secrets,
+            cancel_event=cancel_event,
+        )
+
+
+def test_gui_cancel_button_and_search_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import tkinter as tk
+    import customtkinter as ctk
+    from src.gui import HISTORY_PLACEHOLDER, HQPaperApp
+    from src.main import SearchCancelledError
+    from src.storage import load_recent_queries, save_search_history
+
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+    db_path = tmp_path / "papers.db"
+    save_search_history(db_path, "過去の検索クエリ1")
+    save_search_history(db_path, "過去の検索クエリ2")
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        f"paths:\n  db_path: {db_path}\n  pdf_dir: {tmp_path / 'pdfs'}\n  report_dir: {tmp_path / 'reports'}\n",
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("GEMINI_API_KEY=dummy-key\n", encoding="utf-8")
+
+    started = threading.Event()
+
+    async def fake_run_pipeline(*args, **kwargs):
+        cancel_ev = kwargs["cancel_event"]
+        started.set()
+        while not cancel_ev.is_set():
+            await __import__("asyncio").sleep(0.01)
+        raise SearchCancelledError("検索がキャンセルされました。")
+
+    root = ctk.CTk()
+    root.withdraw()
+    try:
+        app = HQPaperApp(root, config_path=str(cfg_file), env_path=str(env_file))
+        assert app.cancel_button.cget("text") == "検索を中止"
+        assert app.cancel_button.cget("state") == tk.DISABLED
+        assert app.history_menu.cget("values") == ["過去の検索クエリ2", "過去の検索クエリ1"]
+
+        app._on_history_selected("過去の検索クエリ1")
+        assert app.query_var.get() == "過去の検索クエリ1"
+        assert app.history_var.get() == HISTORY_PLACEHOLDER
+
+        app.query_var.set("新しい検索クエリ")
+        with patch("src.gui.run_pipeline", side_effect=fake_run_pipeline):
+            app.start_search()
+            assert app.cancel_button.cget("state") == tk.NORMAL
+            assert "新しい検索クエリ" in load_recent_queries(db_path)
+            assert started.wait(timeout=2.0)
+            app.cancel_search()
+            assert app._cancel_event is not None and app._cancel_event.is_set()
+
+            # Wait for worker to enqueue search_cancelled and process queue
+            for _ in range(50):
+                root.update()
+                if not app._is_running:
+                    break
+                __import__("time").sleep(0.02)
+
+        assert app._is_running is False
+        assert app.cancel_button.cget("state") == tk.DISABLED
+        assert app.search_button.cget("state") == tk.NORMAL
+        assert "中止" in app.status_var.get()
+    finally:
+        root.destroy()
+
+
+def test_friendly_error_formatting_and_gui_display(tmp_path: Path) -> None:
+    import customtkinter as ctk
+    from src.errors import format_friendly_error
+    from src.gui import HQPaperApp
+    from src.main import SearchCancelledError
+
+    assert "API" in format_friendly_error(ValueError("API_KEY_INVALID"))
+    assert "上限" in format_friendly_error(RuntimeError("429 RESOURCE_EXHAUSTED"))
+    assert "ネットワーク" in format_friendly_error(TimeoutError("timed out"))
+    assert "中止" in format_friendly_error(SearchCancelledError("cancelled"))
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(f"paths:\n  db_path: {tmp_path / 'papers.db'}\n", encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("GEMINI_API_KEY=dummy-key\n", encoding="utf-8")
+
+    root = ctk.CTk()
+    root.withdraw()
+    try:
+        app = HQPaperApp(root, config_path=str(cfg_file), env_path=str(env_file))
+        app._is_running = True
+        app._result_queue.put(("error", format_friendly_error(RuntimeError("429 quota exceeded"))))
+        with patch("src.gui.messagebox.showerror") as showerror_mock:
+            for _ in range(20):
+                root.update()
+                if not app._is_running:
+                    break
+                __import__("time").sleep(0.02)
+            showerror_mock.assert_called_once()
+            err_msg = showerror_mock.call_args[0][1]
+            assert "上限" in err_msg
+    finally:
+        root.destroy()
