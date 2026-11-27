@@ -100,11 +100,9 @@ def estimate_run_cost_and_time(
     ) / 1_000_000
     jpy_min = max(1, round(usd_min * USD_TO_JPY))
     jpy_max = max(1, round(usd_max * USD_TO_JPY))
+    jpy_str = f"約{jpy_min}円" if jpy_min == jpy_max else f"約{jpy_min}〜{jpy_max}円"
 
-    return (
-        f"目安（上位{k}件表示 / 候補{n}件）: 所要時間 約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  "
-        f"Gemini API料金 約${usd_min:.3f}〜${usd_max:.3f}（約{jpy_min}〜{jpy_max}円）"
-    )
+    return f"約{_fmt_sec(min_sec)}〜{_fmt_sec(max_sec)}  |  約${usd_min:.3f}〜${usd_max:.3f}（{jpy_str}）"
 
 
 def sanitize_filename(title: str, arxiv_id: str) -> str:

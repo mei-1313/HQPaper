@@ -387,10 +387,12 @@ def test_estimate_run_cost_and_time_updates() -> None:
     cfg = AppConfig()
     est_5 = estimate_run_cost_and_time(5, cfg, fast_mode=True)
     est_1 = estimate_run_cost_and_time(1, cfg, fast_mode=True)
-    assert "上位5件表示 / 候補10件" in est_5
-    assert "所要時間" in est_5
-    assert "Gemini API料金" in est_5
-    assert "上位1件表示 / 候補2件" in est_1
+    assert "約" in est_5
+    assert "秒" in est_5
+    assert "$" in est_5
+    assert "円" in est_5
+    assert "目安" not in est_5
+    assert "所要時間" not in est_5
     assert est_5 != est_1
 
     root = tk.Tk()
@@ -402,9 +404,10 @@ def test_estimate_run_cost_and_time_updates() -> None:
         assert app.skip_saved_check.cget("text") == "保存フォルダに存在する論文はスキップ"
         assert app.skip_saved_var.get() is True
         assert not hasattr(app, "fast_mode_check")
-        assert "上位3件表示 / 候補6件" in app.estimate_var.get()
+        est_before = app.estimate_var.get()
+        assert "$" in est_before and "秒" in est_before
         app.max_results_var.set("10")
-        assert "上位10件表示 / 候補20件" in app.estimate_var.get()
+        assert app.estimate_var.get() != est_before
         app._result_queue.put(("progress", (42, "テスト進捗")))
         app.root.update()
         assert app.progress_var.get() == 0
