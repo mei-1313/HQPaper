@@ -540,3 +540,29 @@ def test_ask_directory_with_create_uses_zenity_on_linux(tmp_path: Path) -> None:
         args = run_mock.call_args[0][0]
         assert args[0] == "zenity"
         assert "--directory" in args
+
+
+def test_download_paper_pdf_with_status_skips_existing(tmp_path: Path) -> None:
+    from src.gui import download_paper_pdf_with_status
+
+    item = EvaluatedPaper(
+        filtered_paper=FilteredPaper(
+            paper=_sample_paper("2611.77777"),
+            metadata=PaperMetadata(),
+            decision=FilterDecision(passed=True, reasons=("Fast mode",)),
+        ),
+        evaluation=PaperEvaluation(
+            relevance_score=9,
+            novelty_score=8,
+            rigor_score=8,
+            is_recommended=True,
+        ),
+    )
+    dest_dir = tmp_path / "export"
+    dest_dir.mkdir()
+    existing_file = dest_dir / "2611.77777_Existing.pdf"
+    existing_file.write_bytes(b"%PDF-1.4 existing")
+
+    path, skipped = download_paper_pdf_with_status(item, dest_dir, tmp_path / "cache")
+    assert skipped is True
+    assert path == existing_file

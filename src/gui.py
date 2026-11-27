@@ -20,6 +20,7 @@ import customtkinter as ctk
 import httpx
 import yaml
 
+from src.collector import collect_existing_arxiv_ids_in_dir
 from src.config import load_config, load_secrets
 from src.main import run_pipeline
 from src.models import AppConfig, EvaluatedPaper
@@ -188,6 +189,16 @@ def ask_directory_with_create(title: str, initialdir: str | None = None) -> str:
     return filedialog.askdirectory(title=title, initialdir=initialdir)
 
 
+def find_existing_pdf_in_dir(dest_dir: Path, arxiv_id: str) -> Path | None:
+    """Return the path to an existing PDF matching arxiv_id in dest_dir, if present."""
+    if not dest_dir.exists() or not dest_dir.is_dir():
+        return None
+    for pdf_file in dest_dir.glob(f"{arxiv_id}*.pdf"):
+        if arxiv_id in collect_existing_arxiv_ids_in_dir(dest_dir):
+            return pdf_file
+    return None
+
+
 def download_paper_pdf(
     item: EvaluatedPaper,
     dest_dir: Path,
@@ -211,6 +222,18 @@ def download_paper_pdf(
         resp.raise_for_status()
         dest_path.write_bytes(resp.content)
     return dest_path
+
+
+def download_paper_pdf_with_status(
+    item: EvaluatedPaper,
+    dest_dir: Path,
+    cache_dir: Path,
+) -> tuple[Path, bool]:
+    """Save PDF unless an existing PDF for the same arXiv ID is already in dest_dir."""
+    existing = find_existing_pdf_in_dir(dest_dir, item.filtered_paper.paper.arxiv_id)
+    if existing is not None:
+        return existing, True
+    return download_paper_pdf(item, dest_dir, cache_dir), False
 
 
 class HQPaperApp:
@@ -660,18 +683,27 @@ class HQPaperApp:
                     self._render_results(evaluated)
 
                 elif kind == "pdf_batch_success":
-                    saved_paths: list[Path] = payload  # type: ignore[assignment]
+                    saved_paths, skipped_count = payload  # type: ignore[misc]
                     self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
-                    self.status_var.set(f"{len(saved_paths)}件の PDF を保存しました。")
-                    messagebox.showinfo(
-                        "保存完了",
-                        f"{len(saved_paths)}件の論文 PDF を保存しました。",
-                    )
+                    if skipped_count > 0:
+                        msg = f"{len(saved_paths)}件の PDF を保存しました（{skipped_count}件は保存済みのためスキップ）。"
+                    else:
+                        msg = f"{len(saved_paths)}件の PDF を保存しました。"
+                    self.status_var.set(msg)
+                    messagebox.showinfo("保存完了", msg)
 
                 elif kind == "pdf_single_success":
                     saved_path: Path = payload  # type: ignore[assignment]
                     self.status_var.set(f"PDF を保存しました: {saved_path}")
                     messagebox.showinfo("保存完了", f"PDF を保存しました:\n{saved_path}")
+
+                elif kind == "pdf_single_skipped":
+                    existing_path: Path = payload  # type: ignore[assignment]
+                    self.status_var.set(f"スキップ: すでに保存済みです ({existing_path.name})")
+                    messagebox.showinfo(
+                        "保存済み",
+                        f"この論文はすでに保存されています:\n{existing_path}",
+                    )
 
                 elif kind == "error":
                     self._is_running = False
@@ -818,8 +850,11 @@ class HQPaperApp:
 
         def worker() -> None:
             try:
-                saved = download_paper_pdf(item, dest_dir, cache_dir)
-                self._result_queue.put(("pdf_single_success", saved))
+                saved, skipped = download_paper_pdf_with_status(item, dest_dir, cache_dir)
+                if skipped:
+                    self._result_queue.put(("pdf_single_skipped", saved))
+                else:
+                    self._result_queue.put(("pdf_single_success", saved))
             except Exception as exc:
                 self._result_queue.put(("error", str(exc)))
 
@@ -843,13 +878,20 @@ class HQPaperApp:
         def worker() -> None:
             try:
                 saved_paths: list[Path] = []
-                for idx, item in enumerate(papers):
-                    if not item.filtered_paper.paper.pdf_url:
+                skipped_count = 0
+                fetched_any = False
+                for item in papers:
+                    paper = item.filtered_paper.paper
+                    if not paper.pdf_url:
                         continue
-                    if idx > 0 and not (cache_dir / f"{item.filtered_paper.paper.arxiv_id}.pdf").exists():
+                    if find_existing_pdf_in_dir(dest_dir, paper.arxiv_id) is not None:
+                        skipped_count += 1
+                        continue
+                    if fetched_any and not (cache_dir / f"{paper.arxiv_id}.pdf").exists():
                         time.sleep(interval)
                     saved_paths.append(download_paper_pdf(item, dest_dir, cache_dir))
-                self._result_queue.put(("pdf_batch_success", saved_paths))
+                    fetched_any = True
+                self._result_queue.put(("pdf_batch_success", (saved_paths, skipped_count)))
             except Exception as exc:
                 self._result_queue.put(("error", str(exc)))
 
