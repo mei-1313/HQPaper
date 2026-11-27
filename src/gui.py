@@ -226,11 +226,15 @@ class HQPaperApp:
         self._build_ui()
         self.root.after(150, self._poll_queue)
 
+    @staticmethod
+    def _font(size: int, bold: bool = False) -> ctk.CTkFont:
+        return ctk.CTkFont(size=size, weight="bold" if bold else "normal")
+
     def _configure_window(self) -> None:
         ctk.set_appearance_mode("light")
         self.root.title("HQPaper - Gemini arXiv Curator")
-        self.root.geometry("1040x820")
-        self.root.minsize(860, 680)
+        self.root.geometry("1100x860")
+        self.root.minsize(920, 720)
         self.root.configure(fg_color=COLOR_BG)
 
     def _build_ui(self) -> None:
@@ -244,29 +248,29 @@ class HQPaperApp:
         ctk.CTkLabel(
             title_row,
             text="HQPaper",
-            font=("Sans", 28, "bold"),
+            font=self._font(32, bold=True),
             text_color=COLOR_BLACK,
         ).pack(side=tk.LEFT)
         ctk.CTkLabel(
             title_row,
             text="  |  Gemini-Powered arXiv Curator",
-            font=("Sans", 14),
+            font=self._font(16),
             text_color=COLOR_MUTED,
-        ).pack(side=tk.LEFT, pady=(8, 0))
+        ).pack(side=tk.LEFT, pady=(10, 0))
 
         self.settings_button = ctk.CTkButton(
             title_row,
             text="APIキー設定",
             command=self.open_settings_window,
-            font=("Sans", 13, "bold"),
+            font=self._font(15, bold=True),
             fg_color=COLOR_WHITE,
             hover_color=COLOR_SURFACE,
             text_color=COLOR_BLACK,
             border_width=1,
             border_color=COLOR_BLACK,
             corner_radius=8,
-            height=36,
-            width=120,
+            height=40,
+            width=140,
         )
         self.settings_button.pack(side=tk.RIGHT)
 
@@ -274,15 +278,15 @@ class HQPaperApp:
             title_row,
             text="保存フォルダ設定",
             command=self.select_export_dir,
-            font=("Sans", 13, "bold"),
+            font=self._font(15, bold=True),
             fg_color=COLOR_WHITE,
             hover_color=COLOR_SURFACE,
             text_color=COLOR_BLACK,
             border_width=1,
             border_color=COLOR_BLACK,
             corner_radius=8,
-            height=36,
-            width=145,
+            height=40,
+            width=165,
         )
         self.export_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -290,15 +294,15 @@ class HQPaperApp:
             title_row,
             text="保存フォルダを開く",
             command=self.open_export_dir,
-            font=("Sans", 13, "bold"),
+            font=self._font(15, bold=True),
             fg_color=COLOR_WHITE,
             hover_color=COLOR_SURFACE,
             text_color=COLOR_RED,
             border_width=1,
             border_color=COLOR_RED,
             corner_radius=8,
-            height=36,
-            width=155,
+            height=40,
+            width=180,
         )
         self.open_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -307,7 +311,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             header,
             textvariable=self.export_dir_var,
-            font=("Sans", 12),
+            font=self._font(13),
             text_color=COLOR_MUTED,
             anchor="e",
         ).pack(fill=tk.X, pady=(6, 0))
@@ -330,7 +334,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             controls,
             text="検索したい論文の内容（日本語の文章で入力 / 例: フィジカルAIに関する論文）",
-            font=("Sans", 14, "bold"),
+            font=self._font(16, bold=True),
             text_color=COLOR_BLACK,
             anchor="w",
         ).pack(fill=tk.X, padx=18, pady=(14, 6))
@@ -340,13 +344,13 @@ class HQPaperApp:
             controls,
             textvariable=self.query_var,
             placeholder_text="例: フィジカルAIに関する論文 / 日本株式市場におけるテクニカル分析",
-            font=("Sans", 15),
+            font=self._font(18),
             fg_color=COLOR_WHITE,
             text_color=COLOR_BLACK,
             border_color=COLOR_BLACK,
             border_width=1,
             corner_radius=0,
-            height=44,
+            height=48,
         )
         self.query_entry.pack(fill=tk.X, padx=18)
         self.query_entry.bind("<Return>", lambda _event: self.start_search())
@@ -358,7 +362,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             action_row,
             text="検索数:",
-            font=("Sans", 14, "bold"),
+            font=self._font(16, bold=True),
             text_color=COLOR_BLACK,
         ).pack(side=tk.LEFT)
 
@@ -367,7 +371,7 @@ class HQPaperApp:
             action_row,
             values=[str(i) for i in range(1, 11)],
             variable=self.max_results_var,
-            font=("Sans", 14, "bold"),
+            font=self._font(16, bold=True),
             fg_color=COLOR_WHITE,
             button_color=COLOR_BLACK,
             button_hover_color="#333333",
@@ -375,8 +379,9 @@ class HQPaperApp:
             dropdown_fg_color=COLOR_WHITE,
             dropdown_text_color=COLOR_BLACK,
             dropdown_hover_color=COLOR_SURFACE,
-            width=76,
-            height=36,
+            dropdown_font=self._font(15),
+            width=82,
+            height=40,
             corner_radius=0,
         )
         self.count_menu.pack(side=tk.LEFT, padx=(8, 16))
@@ -386,7 +391,7 @@ class HQPaperApp:
             action_row,
             text="保存フォルダに存在する論文はスキップ",
             variable=self.skip_saved_var,
-            font=("Sans", 13),
+            font=self._font(15),
             text_color=COLOR_BLACK,
             fg_color=COLOR_RED,
             hover_color=COLOR_RED_HOVER,
@@ -400,13 +405,13 @@ class HQPaperApp:
             action_row,
             text="PDFを一括保存",
             command=self.download_all_pdfs,
-            font=("Sans", 14, "bold"),
+            font=self._font(15, bold=True),
             fg_color=COLOR_BLACK,
             hover_color="#333333",
             text_color=COLOR_WHITE,
             corner_radius=8,
-            height=38,
-            width=145,
+            height=42,
+            width=165,
             state=tk.DISABLED,
         )
         self.download_button.pack(side=tk.RIGHT, padx=(8, 0))
@@ -415,13 +420,13 @@ class HQPaperApp:
             action_row,
             text="検索を実行",
             command=self.start_search,
-            font=("Sans", 14, "bold"),
+            font=self._font(15, bold=True),
             fg_color=COLOR_RED,
             hover_color=COLOR_RED_HOVER,
             text_color=COLOR_WHITE,
             corner_radius=8,
-            height=38,
-            width=130,
+            height=42,
+            width=145,
         )
         self.search_button.pack(side=tk.RIGHT)
 
@@ -429,7 +434,7 @@ class HQPaperApp:
         self.estimate_label = ctk.CTkLabel(
             controls,
             textvariable=self.estimate_var,
-            font=("Sans", 12),
+            font=self._font(13),
             text_color=COLOR_MUTED,
             anchor="w",
         )
@@ -445,7 +450,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             status_frame,
             textvariable=self.status_var,
-            font=("Sans", 13),
+            font=self._font(15),
             text_color=COLOR_MUTED,
             anchor="w",
         ).pack(fill=tk.X)
@@ -454,7 +459,7 @@ class HQPaperApp:
         self.progress_bar = ctk.CTkProgressBar(
             status_frame,
             variable=self.progress_var,
-            height=8,
+            height=10,
             corner_radius=0,
             fg_color=COLOR_SURFACE,
             progress_color=COLOR_RED,
@@ -467,7 +472,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             results_header,
             text="検索結果",
-            font=("Sans", 15, "bold"),
+            font=self._font(17, bold=True),
             text_color=COLOR_BLACK,
             anchor="w",
         ).pack(side=tk.LEFT)
@@ -500,7 +505,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             card,
             text=message,
-            font=("Sans", 14),
+            font=self._font(15),
             text_color=text_color,
             anchor="w",
             justify="left",
@@ -699,7 +704,7 @@ class HQPaperApp:
             ctk.CTkLabel(
                 top_row,
                 text=f"{idx}. {badge_text}",
-                font=("Sans", 13, "bold"),
+                font=self._font(15, bold=True),
                 fg_color=COLOR_RED if ev.is_recommended else COLOR_BLACK,
                 text_color=COLOR_WHITE,
                 corner_radius=0,
@@ -710,11 +715,11 @@ class HQPaperApp:
             ctk.CTkLabel(
                 top_row,
                 text=paper.title,
-                font=("Sans", 16, "bold"),
+                font=self._font(18, bold=True),
                 text_color=COLOR_BLACK,
                 anchor="w",
                 justify="left",
-                wraplength=760,
+                wraplength=820,
             ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
             # Meta & scores row
@@ -725,7 +730,7 @@ class HQPaperApp:
             ctk.CTkLabel(
                 card,
                 text=meta_text,
-                font=("Sans", 13, "bold"),
+                font=self._font(15, bold=True),
                 text_color=COLOR_MUTED,
                 anchor="w",
             ).pack(fill=tk.X, padx=14, pady=(0, 4))
@@ -733,7 +738,7 @@ class HQPaperApp:
             ctk.CTkLabel(
                 card,
                 text=f"通過理由: {', '.join(decision.reasons)}",
-                font=("Sans", 13),
+                font=self._font(14),
                 text_color=COLOR_MUTED,
                 anchor="w",
             ).pack(fill=tk.X, padx=14, pady=(0, 10))
@@ -746,15 +751,15 @@ class HQPaperApp:
                 btn_row,
                 text="arXivページを開く",
                 command=lambda url=paper.entry_url: webbrowser.open(url),
-                font=("Sans", 13, "bold"),
+                font=self._font(14, bold=True),
                 fg_color=COLOR_WHITE,
                 hover_color=COLOR_SURFACE,
                 text_color=COLOR_BLACK,
                 border_width=1,
                 border_color=COLOR_BLACK,
                 corner_radius=6,
-                height=32,
-                width=145,
+                height=36,
+                width=165,
             ).pack(side=tk.LEFT)
 
             if paper.pdf_url:
@@ -762,28 +767,28 @@ class HQPaperApp:
                     btn_row,
                     text="ブラウザでPDFを開く",
                     command=lambda url=paper.pdf_url: webbrowser.open(url),
-                    font=("Sans", 13, "bold"),
+                    font=self._font(14, bold=True),
                     fg_color=COLOR_WHITE,
                     hover_color=COLOR_SURFACE,
                     text_color=COLOR_RED,
                     border_width=1,
                     border_color=COLOR_RED,
                     corner_radius=6,
-                    height=32,
-                    width=160,
+                    height=36,
+                    width=185,
                 ).pack(side=tk.LEFT, padx=(8, 0))
 
                 ctk.CTkButton(
                     btn_row,
                     text="PDFを保存",
                     command=lambda target=item: self.download_single_pdf(target),
-                    font=("Sans", 13, "bold"),
+                    font=self._font(14, bold=True),
                     fg_color=COLOR_BLACK,
                     hover_color="#333333",
                     text_color=COLOR_WHITE,
                     corner_radius=6,
-                    height=32,
-                    width=110,
+                    height=36,
+                    width=130,
                 ).pack(side=tk.RIGHT)
 
     def download_single_pdf(self, item: EvaluatedPaper) -> None:
@@ -838,7 +843,7 @@ class HQPaperApp:
         secrets = load_secrets(self.env_path)
         win = ctk.CTkToplevel(self.root)
         win.title("APIキー設定 - HQPaper")
-        win.geometry("560x420")
+        win.geometry("600x450")
         win.resizable(False, False)
         win.configure(fg_color=COLOR_BG)
         win.transient(self.root)
@@ -849,7 +854,7 @@ class HQPaperApp:
         ctk.CTkLabel(
             header,
             text="APIキー設定 (.env)",
-            font=("Sans", 18, "bold"),
+            font=self._font(20, bold=True),
             text_color=COLOR_BLACK,
             anchor="w",
         ).pack(fill=tk.X)
@@ -875,20 +880,20 @@ class HQPaperApp:
             ctk.CTkLabel(
                 form,
                 text=label_text,
-                font=("Sans", 13, "bold"),
+                font=self._font(15, bold=True),
                 text_color=COLOR_BLACK,
                 anchor="w",
             ).pack(fill=tk.X, pady=(6, 2))
             entry = ctk.CTkEntry(
                 form,
                 textvariable=var,
-                font=("Sans", 14),
+                font=self._font(16),
                 fg_color=COLOR_WHITE,
                 text_color=COLOR_BLACK,
                 border_color=COLOR_BLACK,
                 border_width=1,
                 corner_radius=0,
-                height=38,
+                height=42,
                 show="*" if is_secret else "",
             )
             entry.pack(fill=tk.X)
@@ -905,7 +910,7 @@ class HQPaperApp:
             text="APIキーを表示する",
             variable=show_keys_var,
             command=toggle_mask,
-            font=("Sans", 13),
+            font=self._font(15),
             text_color=COLOR_MUTED,
             fg_color=COLOR_RED,
             hover_color=COLOR_RED_HOVER,
@@ -931,28 +936,28 @@ class HQPaperApp:
             btn_row,
             text="キャンセル",
             command=win.destroy,
-            font=("Sans", 13),
+            font=self._font(15),
             fg_color=COLOR_WHITE,
             hover_color=COLOR_SURFACE,
             text_color=COLOR_BLACK,
             border_width=1,
             border_color=COLOR_BLACK,
             corner_radius=8,
-            height=34,
-            width=110,
+            height=38,
+            width=120,
         ).pack(side=tk.RIGHT, padx=(8, 0))
 
         ctk.CTkButton(
             btn_row,
             text="保存",
             command=on_save,
-            font=("Sans", 13, "bold"),
+            font=self._font(15, bold=True),
             fg_color=COLOR_RED,
             hover_color=COLOR_RED_HOVER,
             text_color=COLOR_WHITE,
             corner_radius=8,
-            height=34,
-            width=110,
+            height=38,
+            width=120,
         ).pack(side=tk.RIGHT)
 
         return win
