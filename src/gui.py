@@ -1,3 +1,9 @@
+# ------------------------------------------------------------
+# File: gui.py
+# Created on Nov. 28, 2026 by mei_13
+# Updated on Nov. 28, 2026 by mei_13
+# Coded by: Gemini (Antigravity)
+# ------------------------------------------------------------
 """Rich Desktop GUI application for HQPaper using CustomTkinter (White, Red, and Black theme)."""
 
 from __future__ import annotations

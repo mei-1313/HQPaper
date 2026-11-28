@@ -1,3 +1,9 @@
+# ------------------------------------------------------------
+# File: collector.py
+# Created on Nov. 28, 2026 by mei_13
+# Updated on Nov. 28, 2026 by mei_13
+# Coded by: Gemini (Antigravity)
+# ------------------------------------------------------------
 """Stage 1: Collect candidate papers from arXiv with rate-limit compliance."""
 
 from __future__ import annotations

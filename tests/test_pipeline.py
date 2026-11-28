@@ -1,3 +1,9 @@
+# ------------------------------------------------------------
+# File: test_pipeline.py
+# Created on Nov. 28, 2026 by mei_13
+# Updated on Nov. 28, 2026 by mei_13
+# Coded by: Gemini (Antigravity)
+# ------------------------------------------------------------
 """Unit tests for the HQPaper pipeline using mocks (no external network calls)."""
 
 from __future__ import annotations

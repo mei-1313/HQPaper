@@ -1,3 +1,9 @@
+# ------------------------------------------------------------
+# File: filter.py
+# Created on Nov. 28, 2026 by mei_13
+# Updated on Nov. 28, 2026 by mei_13
+# Coded by: Gemini (Antigravity)
+# ------------------------------------------------------------
 """Stage 2: Quantitative metadata enrichment and rule-based filtering."""
 
 from __future__ import annotations

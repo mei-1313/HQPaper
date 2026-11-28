@@ -1,3 +1,9 @@
+# ------------------------------------------------------------
+# File: storage.py
+# Created on Nov. 28, 2026 by mei_13
+# Updated on Nov. 28, 2026 by mei_13
+# Coded by: Gemini (Antigravity)
+# ------------------------------------------------------------
 """SQLite persistence layer for deduplication and evaluation history."""
 
 from __future__ import annotations

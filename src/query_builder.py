@@ -1,3 +1,9 @@
+# ------------------------------------------------------------
+# File: query_builder.py
+# Created on Nov. 28, 2026 by mei_13
+# Updated on Nov. 28, 2026 by mei_13
+# Coded by: Gemini (Antigravity)
+# ------------------------------------------------------------
 """Translate Japanese natural-language queries into structured arXiv search plans."""
 
 from __future__ import annotations
