@@ -848,3 +848,8 @@ def test_affiliation_names_group_expansion() -> None:
         inst_cls.return_value.search.return_value = mock_inst_query
         ids = _resolve_openalex_institution_ids(("Google",), "company")
         assert ids == ("I123",)
+
+    from src.collector import collect_openalex_papers
+
+    with patch("src.collector.pyalex.Works", side_effect=RuntimeError("503 Service Unavailable")):
+        assert collect_openalex_papers(plan) == ()

@@ -198,14 +198,17 @@ def _resolve_openalex_institution_ids(
     """Resolve organization names into canonical OpenAlex institution IDs."""
     ids: list[str] = []
     for name in names:
-        q = pyalex.Institutions().search(name)
-        if affiliation_type:
-            q = q.filter(type=affiliation_type)
-        hits = q.sort(works_count="desc").get(per_page=2)
-        for inst in hits:
-            inst_id = str(inst.get("id") or "").rstrip("/").split("/")[-1]
-            if inst_id:
-                ids.append(inst_id)
+        try:
+            q = pyalex.Institutions().search(name)
+            if affiliation_type:
+                q = q.filter(type=affiliation_type)
+            hits = q.sort(works_count="desc").get(per_page=1)
+            for inst in hits:
+                inst_id = str(inst.get("id") or "").rstrip("/").split("/")[-1]
+                if inst_id:
+                    ids.append(inst_id)
+        except Exception:
+            continue
     return tuple(dict.fromkeys(ids))
 
 
@@ -242,10 +245,13 @@ def collect_openalex_papers(
             q = q.filter(open_access={"is_oa": True})
         return q.sort(publication_date="desc").get(per_page=min(max_results, 25))
 
-    works = _run_query(oa_only=True)
-    if not works:
-        works = _run_query(oa_only=False)
-    return tuple(_openalex_work_to_raw_paper(w) for w in works)
+    try:
+        works = _run_query(oa_only=True)
+        if not works:
+            works = _run_query(oa_only=False)
+        return tuple(_openalex_work_to_raw_paper(w) for w in works)
+    except Exception:
+        return ()
 
 
 def check_pdf_accessible_sync(pdf_url: str) -> bool:
