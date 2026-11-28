@@ -300,6 +300,98 @@ class HQPaperApp:
     def _font(size: int, bold: bool = False) -> ctk.CTkFont:
         return ctk.CTkFont(size=size, weight="bold" if bold else "normal")
 
+    def _make_button(
+        self,
+        parent: object,
+        text: str,
+        command: object,
+        *,
+        variant: str = "outline_black",
+        font_size: int = 15,
+        bold: bool = True,
+        corner_radius: int = 8,
+        height: int = 40,
+        width: int = 140,
+        state: str = tk.NORMAL,
+    ) -> ctk.CTkButton:
+        """Create a styled CTkButton from a uniform variant table."""
+        styles = {
+            "outline_black": {
+                "fg_color": COLOR_WHITE,
+                "hover_color": COLOR_SURFACE,
+                "text_color": COLOR_BLACK,
+                "border_width": 1,
+                "border_color": COLOR_BLACK,
+            },
+            "outline_red": {
+                "fg_color": COLOR_WHITE,
+                "hover_color": COLOR_SURFACE,
+                "text_color": COLOR_RED,
+                "border_width": 1,
+                "border_color": COLOR_RED,
+            },
+            "primary_red": {
+                "fg_color": COLOR_RED,
+                "hover_color": COLOR_RED_HOVER,
+                "text_color": COLOR_WHITE,
+                "border_width": 0,
+                "border_color": COLOR_RED,
+            },
+            "primary_black": {
+                "fg_color": COLOR_BLACK,
+                "hover_color": "#333333",
+                "text_color": COLOR_WHITE,
+                "border_width": 0,
+                "border_color": COLOR_BLACK,
+            },
+        }
+        return ctk.CTkButton(
+            parent,
+            text=text,
+            command=command,
+            font=self._font(font_size, bold=bold),
+            corner_radius=corner_radius,
+            height=height,
+            width=width,
+            state=state,
+            **styles[variant],
+        )
+
+    def _create_modal_dialog(self, title: str, header_text: str, geometry: str) -> ctk.CTkToplevel:
+        """Create a modal CTkToplevel dialog with the standard header and red accent line."""
+        win = ctk.CTkToplevel(self.root)
+        win.title(title)
+        win.geometry(geometry)
+        win.resizable(False, False)
+        win.configure(fg_color=COLOR_BG)
+        win.transient(self.root)
+        win.grab_set()
+
+        header = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
+        header.pack(fill=tk.X, padx=22, pady=(16, 10))
+        ctk.CTkLabel(
+            header,
+            text=header_text,
+            font=self._font(20, bold=True),
+            text_color=COLOR_BLACK,
+            anchor="w",
+        ).pack(fill=tk.X)
+        ctk.CTkFrame(win, fg_color=COLOR_RED, height=2, corner_radius=0).pack(
+            fill=tk.X, padx=22
+        )
+        return win
+
+    def _finish_search_state(self, progress: float | None = None) -> None:
+        """Reset shared search state and button states after completion, cancel, or error."""
+        self._is_running = False
+        self._cancel_event = None
+        if progress is not None:
+            self.progress_var.set(progress)
+        self.search_button.configure(state=tk.NORMAL, text="検索を実行")
+        self.cancel_button.configure(state=tk.DISABLED)
+        if self._evaluated_papers:
+            self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+
     def _configure_window(self) -> None:
         ctk.set_appearance_mode("light")
         self.root.title("HQPaper - Gemini arXiv Curator")
@@ -328,51 +420,18 @@ class HQPaperApp:
             text_color=COLOR_MUTED,
         ).pack(side=tk.LEFT, pady=(10, 0))
 
-        self.settings_button = ctk.CTkButton(
-            title_row,
-            text="APIキー設定",
-            command=self.open_settings_window,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_WHITE,
-            hover_color=COLOR_SURFACE,
-            text_color=COLOR_BLACK,
-            border_width=1,
-            border_color=COLOR_BLACK,
-            corner_radius=8,
-            height=40,
-            width=140,
+        self.settings_button = self._make_button(
+            title_row, "APIキー設定", self.open_settings_window, variant="outline_black", width=140
         )
         self.settings_button.pack(side=tk.RIGHT)
 
-        self.export_dir_button = ctk.CTkButton(
-            title_row,
-            text="保存フォルダ設定",
-            command=self.select_export_dir,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_WHITE,
-            hover_color=COLOR_SURFACE,
-            text_color=COLOR_BLACK,
-            border_width=1,
-            border_color=COLOR_BLACK,
-            corner_radius=8,
-            height=40,
-            width=165,
+        self.export_dir_button = self._make_button(
+            title_row, "保存フォルダ設定", self.select_export_dir, variant="outline_black", width=165
         )
         self.export_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
 
-        self.open_dir_button = ctk.CTkButton(
-            title_row,
-            text="保存フォルダを開く",
-            command=self.open_export_dir,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_WHITE,
-            hover_color=COLOR_SURFACE,
-            text_color=COLOR_RED,
-            border_width=1,
-            border_color=COLOR_RED,
-            corner_radius=8,
-            height=40,
-            width=180,
+        self.open_dir_button = self._make_button(
+            title_row, "保存フォルダを開く", self.open_export_dir, variant="outline_red", width=180
         )
         self.open_dir_button.pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -516,46 +575,32 @@ class HQPaperApp:
         )
         self.skip_saved_check.pack(side=tk.LEFT)
 
-        self.download_button = ctk.CTkButton(
+        self.download_button = self._make_button(
             action_row,
-            text="PDFを一括保存",
-            command=self.download_all_pdfs,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_BLACK,
-            hover_color="#333333",
-            text_color=COLOR_WHITE,
-            corner_radius=8,
+            "PDFを一括保存",
+            self.download_all_pdfs,
+            variant="primary_black",
             height=42,
             width=165,
             state=tk.DISABLED,
         )
         self.download_button.pack(side=tk.RIGHT, padx=(8, 0))
 
-        self.search_button = ctk.CTkButton(
+        self.search_button = self._make_button(
             action_row,
-            text="検索を実行",
-            command=self.start_search,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_RED,
-            hover_color=COLOR_RED_HOVER,
-            text_color=COLOR_WHITE,
-            corner_radius=8,
+            "検索を実行",
+            self.start_search,
+            variant="primary_red",
             height=42,
             width=145,
         )
         self.search_button.pack(side=tk.RIGHT)
 
-        self.cancel_button = ctk.CTkButton(
+        self.cancel_button = self._make_button(
             action_row,
-            text="検索を中止",
-            command=self.cancel_search,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_WHITE,
-            hover_color=COLOR_SURFACE,
-            text_color=COLOR_RED,
-            border_width=1,
-            border_color=COLOR_RED,
-            corner_radius=8,
+            "検索を中止",
+            self.cancel_search,
+            variant="outline_red",
             height=42,
             width=125,
             state=tk.DISABLED,
@@ -727,27 +772,8 @@ class HQPaperApp:
             self._onboarding_window.focus_set()
             return self._onboarding_window
 
-        win = ctk.CTkToplevel(self.root)
-        win.title("HQPaper へようこそ")
-        win.geometry("560x340")
-        win.resizable(False, False)
-        win.configure(fg_color=COLOR_BG)
-        win.transient(self.root)
-        win.grab_set()
+        win = self._create_modal_dialog("HQPaper へようこそ", "HQPaper へようこそ", "560x340")
         self._onboarding_window = win
-
-        header = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
-        header.pack(fill=tk.X, padx=22, pady=(18, 10))
-        ctk.CTkLabel(
-            header,
-            text="HQPaper へようこそ",
-            font=self._font(22, bold=True),
-            text_color=COLOR_BLACK,
-            anchor="w",
-        ).pack(fill=tk.X)
-        ctk.CTkFrame(win, fg_color=COLOR_RED, height=2, corner_radius=0).pack(
-            fill=tk.X, padx=22
-        )
 
         body = ctk.CTkFrame(
             win,
@@ -786,32 +812,12 @@ class HQPaperApp:
             win.destroy()
             self._onboarding_window = None
 
-        ctk.CTkButton(
-            btn_row,
-            text="あとで設定する",
-            command=on_close,
-            font=self._font(15),
-            fg_color=COLOR_WHITE,
-            hover_color=COLOR_SURFACE,
-            text_color=COLOR_BLACK,
-            border_width=1,
-            border_color=COLOR_BLACK,
-            corner_radius=8,
-            height=40,
-            width=140,
+        self._make_button(
+            btn_row, "あとで設定する", on_close, variant="outline_black", bold=False, width=140
         ).pack(side=tk.RIGHT, padx=(8, 0))
 
-        ctk.CTkButton(
-            btn_row,
-            text="APIキー設定を開く",
-            command=on_open_settings,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_RED,
-            hover_color=COLOR_RED_HOVER,
-            text_color=COLOR_WHITE,
-            corner_radius=8,
-            height=40,
-            width=180,
+        self._make_button(
+            btn_row, "APIキー設定を開く", on_open_settings, variant="primary_red", width=180
         ).pack(side=tk.RIGHT)
 
         return win
@@ -896,16 +902,9 @@ class HQPaperApp:
                     self.status_var.set(f"実行中 ({pct}%): {msg}")
 
                 elif kind == "search_success":
-                    self._is_running = False
-                    self._cancel_event = None
-                    self.progress_var.set(1.0)
-                    self.search_button.configure(state=tk.NORMAL, text="検索を実行")
-                    self.cancel_button.configure(state=tk.DISABLED)
                     evaluated: tuple[EvaluatedPaper, ...] = payload  # type: ignore[assignment]
                     self._evaluated_papers = evaluated
-                    if evaluated:
-                        self.download_button.configure(state=tk.NORMAL)
-
+                    self._finish_search_state(progress=1.0)
                     rec_count = sum(1 for e in evaluated if e.evaluation.is_recommended)
                     self.status_var.set(
                         f"完了 (100%): {len(evaluated)}件を表示しました（うち推奨 {rec_count}件）。"
@@ -913,13 +912,7 @@ class HQPaperApp:
                     self._render_results(evaluated)
 
                 elif kind == "search_cancelled":
-                    self._is_running = False
-                    self._cancel_event = None
-                    self.progress_var.set(0.0)
-                    self.search_button.configure(state=tk.NORMAL, text="検索を実行")
-                    self.cancel_button.configure(state=tk.DISABLED)
-                    if self._evaluated_papers:
-                        self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    self._finish_search_state(progress=0.0)
                     cancel_msg = str(payload)
                     self.status_var.set(cancel_msg)
                     self._show_placeholder_message(cancel_msg, text_color=COLOR_MUTED)
@@ -956,12 +949,7 @@ class HQPaperApp:
                     messagebox.showerror("PDF保存エラー", str(payload))
 
                 elif kind == "error":
-                    self._is_running = False
-                    self._cancel_event = None
-                    self.search_button.configure(state=tk.NORMAL, text="検索を実行")
-                    self.cancel_button.configure(state=tk.DISABLED)
-                    if self._evaluated_papers:
-                        self.download_button.configure(state=tk.NORMAL, text="PDFを一括保存")
+                    self._finish_search_state()
                     self.status_var.set(str(payload))
                     self._show_placeholder_message(str(payload), text_color=COLOR_RED)
                     messagebox.showerror("実行エラー", str(payload))
@@ -1058,45 +1046,35 @@ class HQPaperApp:
             btn_row.pack(fill=tk.X, padx=14, pady=(0, 12))
 
             page_label = "arXivページを開く" if "arxiv.org" in paper.entry_url else "論文ページを開く"
-            ctk.CTkButton(
+            self._make_button(
                 btn_row,
-                text=page_label,
-                command=lambda url=paper.entry_url: webbrowser.open(url),
-                font=self._font(14, bold=True),
-                fg_color=COLOR_WHITE,
-                hover_color=COLOR_SURFACE,
-                text_color=COLOR_BLACK,
-                border_width=1,
-                border_color=COLOR_BLACK,
+                page_label,
+                lambda url=paper.entry_url: webbrowser.open(url),
+                variant="outline_black",
+                font_size=14,
                 corner_radius=6,
                 height=36,
                 width=165,
             ).pack(side=tk.LEFT)
 
             if paper.pdf_url:
-                ctk.CTkButton(
+                self._make_button(
                     btn_row,
-                    text="ブラウザでPDFを開く",
-                    command=lambda url=paper.pdf_url: webbrowser.open(url),
-                    font=self._font(14, bold=True),
-                    fg_color=COLOR_WHITE,
-                    hover_color=COLOR_SURFACE,
-                    text_color=COLOR_RED,
-                    border_width=1,
-                    border_color=COLOR_RED,
+                    "ブラウザでPDFを開く",
+                    lambda url=paper.pdf_url: webbrowser.open(url),
+                    variant="outline_red",
+                    font_size=14,
                     corner_radius=6,
                     height=36,
                     width=185,
                 ).pack(side=tk.LEFT, padx=(8, 0))
 
-                ctk.CTkButton(
+                self._make_button(
                     btn_row,
-                    text="PDFを保存",
-                    command=lambda target=item: self.download_single_pdf(target),
-                    font=self._font(14, bold=True),
-                    fg_color=COLOR_BLACK,
-                    hover_color="#333333",
-                    text_color=COLOR_WHITE,
+                    "PDFを保存",
+                    lambda target=item: self.download_single_pdf(target),
+                    variant="primary_black",
+                    font_size=14,
                     corner_radius=6,
                     height=36,
                     width=130,
@@ -1167,26 +1145,7 @@ class HQPaperApp:
     def open_settings_window(self) -> ctk.CTkToplevel:
         """Open a modal dialog window to configure API keys and save them to .env."""
         secrets = load_secrets(self.env_path)
-        win = ctk.CTkToplevel(self.root)
-        win.title("APIキー設定 - HQPaper")
-        win.geometry("600x450")
-        win.resizable(False, False)
-        win.configure(fg_color=COLOR_BG)
-        win.transient(self.root)
-        win.grab_set()
-
-        header = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
-        header.pack(fill=tk.X, padx=20, pady=(16, 10))
-        ctk.CTkLabel(
-            header,
-            text="APIキー設定 (.env)",
-            font=self._font(20, bold=True),
-            text_color=COLOR_BLACK,
-            anchor="w",
-        ).pack(fill=tk.X)
-        ctk.CTkFrame(win, fg_color=COLOR_RED, height=2, corner_radius=0).pack(
-            fill=tk.X, padx=20
-        )
+        win = self._create_modal_dialog("APIキー設定 - HQPaper", "APIキー設定 (.env)", "600x450")
 
         form = ctk.CTkFrame(win, fg_color=COLOR_BG, corner_radius=0)
         form.pack(fill=tk.BOTH, expand=True, padx=20, pady=14)
@@ -1258,32 +1217,12 @@ class HQPaperApp:
             self.status_var.set("APIキーを .env に保存しました。")
             win.destroy()
 
-        ctk.CTkButton(
-            btn_row,
-            text="キャンセル",
-            command=win.destroy,
-            font=self._font(15),
-            fg_color=COLOR_WHITE,
-            hover_color=COLOR_SURFACE,
-            text_color=COLOR_BLACK,
-            border_width=1,
-            border_color=COLOR_BLACK,
-            corner_radius=8,
-            height=38,
-            width=120,
+        self._make_button(
+            btn_row, "キャンセル", win.destroy, variant="outline_black", bold=False, height=38, width=120
         ).pack(side=tk.RIGHT, padx=(8, 0))
 
-        ctk.CTkButton(
-            btn_row,
-            text="保存",
-            command=on_save,
-            font=self._font(15, bold=True),
-            fg_color=COLOR_RED,
-            hover_color=COLOR_RED_HOVER,
-            text_color=COLOR_WHITE,
-            corner_radius=8,
-            height=38,
-            width=120,
+        self._make_button(
+            btn_row, "保存", on_save, variant="primary_red", height=38, width=120
         ).pack(side=tk.RIGHT)
 
         return win

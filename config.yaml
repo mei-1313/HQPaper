@@ -44,4 +44,4 @@ paths:
   db_path: data/papers.db
   pdf_dir: data/pdfs
   report_dir: reports
-  export_dir: /home/mirai/work/HQPaper/reports
+  export_dir: ""
